@@ -1,13 +1,17 @@
-import React, {useRef, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import inventory from './inventory.json';
+import sampleInventory from './inventory.json';
+import {readAssets,saveAsset} from './asset-store';
 import './style.css';
 
 const initial = {role:'vaani', text:'Hi, I’m Vaani. Ask about an asset, review the critical finding, or choose an owner response to simulate.'};
 const suggestions = ['What are the assets?', 'Inspect edge-01', 'Review the medium finding'];
 
 function App() {
-  const [asset, select] = useState(inventory[0]);
+  const [asset, select] = useState(sampleInventory[0]);
+  const [added, setAdded] = useState([]);
+  const [draft, setDraft] = useState(null);
+  const inventory = [...sampleInventory,...added];
   const [history, setHistory] = useState([initial]);
   const [query, setQuery] = useState('');
   const [pending, propose] = useState(null);
@@ -22,6 +26,9 @@ function App() {
   const chat = useRef(null);
   const audioPlayer = useRef(null);
   const [followUp, setFollowUp] = useState('');
+  useEffect(()=>{
+    readAssets().then(setAdded).catch(()=>setStatus('Saved assets could not be loaded in this browser.'));
+  },[]);
 
   function stopSpeech() {
     audioPlayer.current?.pause();
@@ -53,19 +60,27 @@ function App() {
     setBusy(true);
     setStatus('');
     setQuery('');
-    propose(null);
     try {
       const result = await fetch('/api/ask', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({text, audio, assetId:asset.id, speak:spoken || Boolean(audio), followUp})
+        body:JSON.stringify({text, audio, assetId:asset.id, pendingId:pending?.id, added, draft, speak:spoken || Boolean(audio), followUp})
       });
       const reply = await result.json();
       if (!result.ok) throw new Error(reply.error);
-      const selected = inventory.find(item => item.id === reply.assetId);
-      if (selected) {
-        select(selected);
-        if (reply.propose && selected.action) propose(selected);
+      if (reply.newAsset) {
+        try {
+          await saveAsset(reply.newAsset);
+        } catch (error) {
+          throw new Error(error.name==='ConstraintError'?'That hostname or IP is already saved.':'This browser could not save the asset.');
+        }
+        setAdded(previous=>[...previous,reply.newAsset]);
+        select(reply.newAsset);
       }
+      if (reply.completed && pending?.id===reply.completed) recordResponse(pending);
+      setDraft(reply.draft || null);
+      const selected = inventory.find(item => item.id === reply.assetId);
+      if (selected) select(selected);
+      propose(reply.propose && selected?.action ? selected : null);
       setFollowUp(reply.followUp || '');
       setHistory(old => [...old, {role:'operator', text:text || reply.transcript || 'Voice message'}, {role:'vaani', text:reply.answer, source:reply.source, audioContent:reply.audioContent, language:reply.language}]);
       if (spoken || audio) void speakReply(reply);
@@ -117,11 +132,9 @@ function App() {
     }
   }
 
-  function confirm() {
-    if (!pending) return;
-    const entry = {id:crypto.randomUUID(), time:new Date().toLocaleTimeString(), message:pending.action === 'Call owner' ? 'Call simulated' : 'Notification simulated', host:pending.id, owner:pending.owner};
+  function recordResponse(target) {
+    const entry = {id:crypto.randomUUID(), time:new Date().toLocaleTimeString(), message:target.action === 'Call owner' ? 'Call simulated' : 'Notification simulated', host:target.id, owner:target.owner};
     setEvents(previous => [entry, ...previous]);
-    propose(null);
   }
 
   return <div className="shell">
@@ -130,15 +143,16 @@ function App() {
       <section className="intro"><h1>Asset operations</h1><p>Review findings and coordinate a response with Vaani.</p></section>
       <div className="stats">{['Assets','Critical','Medium','Healthy'].map((label,index)=><div key={label}><span>{label}</span><strong className={label.toLowerCase()}>{index ? inventory.filter(a=>a.severity===label).length : inventory.length}</strong></div>)}</div>
       <div className="layout">
-        <section className="panel inventory"><h2>Asset inventory</h2><div className="table-wrap"><table><thead><tr><th>Host / IP</th><th>Team</th><th>Status</th></tr></thead><tbody>
+        <section className="panel inventory"><div className="assistant-top"><h2>Asset inventory</h2><button className="outline" disabled={busy||recording||Boolean(draft)} onClick={()=>ask('Add an asset')}>Add asset</button></div><div className="table-wrap"><table><thead><tr><th>Host / IP</th><th>Team</th><th>Status</th></tr></thead><tbody>
           {inventory.map(item=><tr key={item.id} className={asset.id===item.id?'selected':''}><td><button className="host" aria-pressed={asset.id===item.id} onClick={()=>{select(item);propose(null);}}>{item.id}</button><small>{item.ip}</small></td><td>{item.owner}</td><td><span className={'badge '+item.severity.toLowerCase()}>{item.severity}</span></td></tr>)}
         </tbody></table></div>
-        <div className="detail"><h3>{asset.id} <span>{asset.type}</span></h3><p className="software">{asset.software.join(' · ')}</p><strong>{asset.finding}</strong><p>{asset.evidence}</p>{asset.action&&<button className="outline" disabled={busy||recording} onClick={()=>propose(asset)}>{asset.action}</button>}</div>
+        <div className="detail"><h3>{asset.id} <span>{asset.type}</span></h3><p className="software">{asset.software.join(' · ') || 'No software recorded'}</p><strong>{asset.finding}</strong><p>{asset.evidence}</p>{asset.action&&<button className="outline" disabled={busy||recording||Boolean(draft)} onClick={()=>propose(asset)}>{asset.action}</button>}</div>
         </section>
         <section className="panel assistant"><div className="assistant-top"><h2><span aria-hidden="true">◈</span> Vaani</h2><label><input type="checkbox" checked={spoken} onChange={event=>setSpoken(event.target.checked)}/> Speak text replies</label></div>
           <div className="chat" ref={chat} role="log" aria-label="Conversation">{history.map((message,index)=><div key={index} className={'message '+message.role}><small>{message.role==='operator'?'You':message.source==='vertex'?'Vaani · Gemini':'Vaani'}</small><p>{message.text}</p>{message.audioContent&&<button className="outline" disabled={recording} onClick={()=>speakReply({answer:message.text,audioContent:message.audioContent})}>Play reply</button>}</div>)}</div>
-          {pending&&<div className="proposal"><strong>{pending.action} · {pending.id}</strong><p>{pending.owner} · Simulation only</p><button className="primary" onClick={confirm}>Confirm simulation</button> <button className="outline" onClick={()=>propose(null)}>Cancel</button></div>}
-          <div className="suggestions">{suggestions.map(prompt=><button disabled={busy||recording} key={prompt} onClick={()=>ask(prompt)}>{prompt}</button>)}</div>
+          {pending&&<div className="proposal"><strong>{pending.action} · {pending.id}</strong><p>{pending.owner} · Simulation only</p><button className="primary" disabled={busy||recording} onClick={()=>ask('Yes')}>Confirm simulation</button> <button className="outline" disabled={busy||recording} onClick={()=>ask('Cancel')}>Cancel</button></div>}
+          {draft&&<div className="proposal"><strong>New asset</strong>{Object.entries(draft).length>0&&<p>{[draft.id,draft.ip,draft.type,draft.owner,draft.software?.join(', ') || (draft.software?'No software recorded':null)].filter(Boolean).join(' · ')}</p>}{draft.software&&<button className="primary" disabled={busy||recording} onClick={()=>ask('Save')}>Save asset</button>} <button className="outline" disabled={busy||recording} onClick={()=>ask('Cancel')}>Cancel</button></div>}
+          {!draft&&<div className="suggestions">{suggestions.map(prompt=><button disabled={busy||recording} key={prompt} onClick={()=>ask(prompt)}>{prompt}</button>)}</div>}
           <form className="input" onSubmit={event=>{event.preventDefault();ask(query);}}><input aria-label="Ask Vaani" placeholder="Hi Vaani, what needs attention?" value={query} maxLength={500} onChange={event=>setQuery(event.target.value)}/><button type="button" className="outline" onClick={microphone} disabled={busy} aria-label={recording?'Stop recording':'Record voice question'}>{recording?'Stop':'Mic'}</button><button className="primary" disabled={busy||recording||!query.trim()}>{busy?'Thinking…':'Send'}</button></form>
           <p role="status" className="status">{status || 'Use Mic, then say “Hi Vaani” and ask your question.'}</p>
         </section>

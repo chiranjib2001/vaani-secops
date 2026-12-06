@@ -18,10 +18,12 @@ Open http://localhost:8080. The local text mode uses the inventory directly. To 
 
 1. Click **edge-01** to see its address, owner, installed software and the critical finding. Ask **“Hi Vaani, why does edge-01 need attention?”**
 2. With Gemini enabled, click **Mic**, say the question, then click **Stop**. Vaani sends a short clip to Gemini for transcription and reads the reply aloud. Turn on **Speak text replies** to hear answers to typed questions too.
-3. Review the evidence and choose **Call owner**. Confirm to add a simulated call to Response activity, or cancel to dismiss it.
+3. Review the evidence and choose **Call owner**. Say or type **“yes”**, or click **Confirm simulation**, to log the simulated call. Vaani confirms completion in chat. **Cancel** dismisses the response.
 4. Inspect **app-02** and confirm **Notify owner** for the medium finding. Compare with **db-01**, which has no open finding.
 
 “Hi Vaani” works as a greeting after pressing Mic. Activity is local to the current page and clears on refresh. The service does not save audio recordings or transcripts. Use the demo with fictional examples only.
+
+Choose **Add asset** or say **“Add an asset.”** Vaani asks for a hostname, a demo IP address, an asset type, an owner team, and software names with versions. Review the preview and say **“save”** or click **Save asset**. The record is stored in this browser's database, survives refresh, and appears as **Unassessed**. Each browser has its own added assets. The demo accepts addresses from 192.0.2.0/24, 198.51.100.0/24, and 203.0.113.0/24.
 
 ## Deploy on Google Cloud
 
