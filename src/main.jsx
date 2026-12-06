@@ -2,9 +2,8 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import sampleInventory from './inventory.json';
 import {readAssets,saveAsset} from './asset-store';
-import {readSessions,saveSession} from './chat-history';
-import {romanizeChat} from './chat-romanization.mjs';
-import {voiceLocale} from './language.mjs';
+import {readSessions,saveSession,translateSavedReplies} from './chat-history';
+import {needsEnglishText,voiceLocale} from './language.mjs';
 import {openVoiceCapture} from './voice-capture';
 import './style.css';
 
@@ -13,11 +12,12 @@ const suggestions = ['What are the assets?', 'Inspect edge-01', 'Review the medi
 
 function Messages({messages,replay,recording}) {
   return messages.map((message,index)=>{
-    const display = romanizeChat(message.text);
-    const lang = message.language && display!==message.text ? `${message.language}-Latn` : message.language;
+    const reply = message.role==='vaani';
+    const display = !reply ? message.text : message.displayText
+      || (needsEnglishText(message.text,message.language) ? 'English translation is unavailable.' : message.text);
     return <div key={index} className={'message '+message.role}>
       <small>{message.role==='operator'?'You':message.source==='vertex'?'Vaani · Gemini':'Vaani'}</small>
-      <p lang={lang}>{display}</p>
+      <p lang={reply?'en':undefined}>{display}</p>
       {message.sources?.length>0&&<ul className="sources">{message.sources.map((source,i)=><li key={i}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>)}</ul>}
       {message.searchSuggestions&&<iframe className="search-suggestions" title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={message.searchSuggestions}/>}
       {message.audioContent&&replay&&<button className="outline" disabled={recording} onClick={()=>replay({answer:message.text,audioContent:message.audioContent,language:message.language})}>Play reply</button>}
@@ -53,6 +53,16 @@ function App() {
   const audioPlayer = useRef(null);
   const [followUp, setFollowUp] = useState('');
   useEffect(()=>{
+    if (!viewing) return;
+    const controller = new AbortController();
+    translateSavedReplies(viewing,controller.signal).then(translated=>{
+      if (controller.signal.aborted || translated===viewing) return;
+      setViewing(current=>current?.id===translated.id ? translated : current);
+      setSessions(current=>current.map(session=>session.id===translated.id ? translated : session));
+    }).catch(()=>{});
+    return ()=>controller.abort();
+  },[viewing?.id]);
+  useEffect(()=>{
     try {
       saveSession(sessionId,history);
       setSessions(readSessions());
@@ -76,6 +86,10 @@ function App() {
 
   async function speakReply(reply) {
     stopSpeech();
+    if (reply.speechUnavailable) {
+      setStatus('A voice reply in this language is unavailable.');
+      return;
+    }
     if (reply.audioContent) {
       const player = new Audio(`data:audio/mpeg;base64,${reply.audioContent}`);
       audioPlayer.current = player;
@@ -128,9 +142,9 @@ function App() {
       if (selected) select(selected);
       propose(reply.propose && selected?.action ? selected : null);
       setFollowUp(reply.followUp || '');
-      setLanguage(reply.language || '');
+      setLanguage(reply.replyLanguage || reply.language || '');
       if (reply.advisoryIds?.length) setAdvisory({ids:reply.advisoryIds,summary:reply.answer,source:reply.advisorySource});
-      setHistory(old => [...old, {role:'operator', text:text || reply.transcript || 'Voice message'}, {role:'vaani', text:reply.answer, source:reply.source, audioContent:reply.audioContent, language:reply.language,sources:reply.sources,searchSuggestions:reply.searchSuggestions}]);
+      setHistory(old => [...old, {role:'operator', text:text || reply.transcript || 'Voice message'}, {role:'vaani', text:reply.answer, displayText:reply.displayText, source:reply.source, audioContent:reply.audioContent, language:reply.language,sources:reply.sources,searchSuggestions:reply.searchSuggestions}]);
       setAdvisoryChoice(reply.advisoryChoice === true);
       if (spoken || audio) void speakReply(reply);
       requestAnimationFrame(() => chat.current?.scrollTo(0, chat.current.scrollHeight));
@@ -218,7 +232,7 @@ function App() {
               setViewing(sessions.find(session=>session.id===event.target.value) || null);
             }}>
               <option value="">Current chat</option>
-              {sessions.filter(session=>session.id!==sessionId).map(session=><option key={session.id} value={session.id}>{new Date(session.updated).toLocaleDateString()} · {romanizeChat(session.title)}</option>)}
+              {sessions.filter(session=>session.id!==sessionId).map(session=><option key={session.id} value={session.id}>{new Date(session.updated).toLocaleDateString()} · {session.title}</option>)}
             </select>
           </div>
           <div className="chat" ref={chat} role="log" aria-label={viewing?'Read-only conversation':'Conversation'}><Messages messages={viewing?.messages || history} replay={viewing?null:speakReply} recording={recording}/></div>

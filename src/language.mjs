@@ -13,6 +13,11 @@ export function normalizeLanguage(value) {
   return Object.hasOwn(locales,language) ? language : '';
 }
 
+export function needsEnglishText(text, language) {
+  const code = normalizeLanguage(language);
+  return Boolean(code && code !== 'en') || /(?=\p{Letter})(?!\p{Script=Latin})\p{Letter}/u.test(text);
+}
+
 export function voiceLocale(language) {
   return locales[normalizeLanguage(language)] || locales.en;
 }

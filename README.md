@@ -21,7 +21,7 @@ Open http://localhost:8080. The local text mode uses the inventory directly. To 
 3. Review the evidence and choose **Call owner**. Say or type **“yes”**, or click **Confirm simulation**, to log the simulated call. Vaani confirms completion in chat. **Cancel** dismisses the response.
 4. Inspect **app-02** and confirm **Notify owner** for the medium finding. Compare with **db-01**, which has no open finding.
 
-“Hi Vaani” works as a greeting. Vaani detects the operator’s language, including Malayalam and Hindi, and speaks the reply in that language. The chat displays supported Indian scripts in Latin letters, so Malayalam is shown as Manglish and Hindi as Roman Hindi. You can also request a language explicitly, for example “What are the assets in Malayalam?”
+“Hi Vaani” works as a greeting. The chat keeps the operator’s question as typed or transcribed and shows Vaani’s reply in English. Vaani detects the operator’s language, including Malayalam and Hindi, and speaks the reply in that language. You can also request a spoken reply language explicitly, for example “What are the assets in Malayalam?”
 
 Use **New chat** to start a separate conversation. The **Previous conversations** selector opens saved conversations in read-only mode, up to 20 sessions in the same browser profile. History contains chat text and source links. It does not use IP addresses or store audio recordings, and it does not sync between devices. Response activity resets on refresh.
 

@@ -72,9 +72,9 @@ export function addedInventory(input) {
 
 export function workflowReply(text, input, inventory, selected, {language='en', intent=''} = {}) {
   const command = text.trim().replace(/^hi vaani[,.! ]+/i,'');
-  const reply = (answer, extra = {}) => ({answer,source:'inventory',language:['ml','hi'].includes(language)?language:'en',...extra});
-  const prompt = field => localizedPrompts[language]?.[field] || prompts[field];
-  const say = (en,ml,hi) => ({ml,hi}[language] || en);
+  const reply = (words, extra = {}) => ({...words,source:'inventory',language:['ml','hi'].includes(language)?language:'en',...extra});
+  const prompt = field => ({answer:localizedPrompts[language]?.[field] || prompts[field],displayText:prompts[field]});
+  const say = (en,ml,hi) => ({answer:({ml,hi}[language] || en),displayText:en});
   if (!input.draft && (intent === 'add_asset' || /^(?:(?:i (?:want|would like) to|can you|please) )?(?:add|register|create) (?:a |an |the |new )?(?:new )?asset(?: to (?:the |my )?inventory)?[?.! ]*$/i.test(command))) {
     if (inventory.filter(item=>item.severity==='Unassessed').length >= 25) return reply(say('This inventory already has 25 added assets.','ഇൻവെന്ററിയിൽ ഇതിനകം 25 പുതിയ അസറ്റുകളുണ്ട്.','इस इन्वेंट्री में पहले से 25 नए एसेट हैं।'));
     return reply(prompt('id'),{draft:{}});
@@ -90,7 +90,11 @@ export function workflowReply(text, input, inventory, selected, {language='en', 
     }
     const value = validate(field,clean(command,field==='software'?400:100).replace(/[.।]$/,''));
     if (value === null) return reply(prompt(field),{draft});
-    if ((field==='id' || field==='ip') && inventory.some(item=>item[field]===value)) return reply(`${say('That value is already in use.','ആ വിവരം ഇതിനകം ഉപയോഗത്തിലാണ്.','यह मान पहले से उपयोग में है।')} ${prompt(field)}`,{draft});
+    if ((field==='id' || field==='ip') && inventory.some(item=>item[field]===value)) {
+      const used = say('That value is already in use.','ആ വിവരം ഇതിനകം ഉപയോഗത്തിലാണ്.','यह मान पहले से उपयोग में है।');
+      const nextPrompt = prompt(field);
+      return reply({answer:`${used.answer} ${nextPrompt.answer}`,displayText:`${used.displayText} ${nextPrompt.displayText}`},{draft});
+    }
     draft[field] = value;
     const next = steps.find(step=>draft[step] === undefined);
     return reply(next?prompt(next):say(`Ready to add ${draft.id} at ${draft.ip}. Say “save” to confirm or “cancel” to discard it.`,`${draft.id}, ${draft.ip} ചേർക്കാൻ തയ്യാറാണ്. “സേവ്” അല്ലെങ്കിൽ “വേണ്ട” എന്ന് പറയൂ.`,`${draft.id}, ${draft.ip} जोड़ने के लिए तैयार है। “सेव” या “रद्द” कहें।`),{draft});
@@ -104,7 +108,12 @@ export function workflowReply(text, input, inventory, selected, {language='en', 
     return reply(call ? say(`Simulated call completed. I logged it for ${pending.owner}.`,`${pending.owner} ടീമിനുള്ള കോൾ സിമുലേഷൻ പൂർത്തിയായി.`,`${pending.owner} के लिए कॉल सिमुलेशन पूरा हुआ।`) : say(`Simulated notification completed. I logged it for ${pending.owner}.`,`${pending.owner} ടീമിനുള്ള അറിയിപ്പ് സിമുലേഷൻ പൂർത്തിയായി.`,`${pending.owner} के लिए सूचना का सिमुलेशन पूरा हुआ।`),{completed:pending.id});
   }
   if (requested && selected.action===requested) {
-    return reply(`Say “yes” to simulate a ${requested==='Call owner'?'call':'notification'} for ${selected.owner}, or say “cancel”.`,{assetId:selected.id,propose:true});
+    const call = requested==='Call owner';
+    return reply(say(
+      `Say “yes” to simulate a ${call?'call':'notification'} for ${selected.owner}, or say “cancel”.`,
+      `${selected.owner} ടീമിനായി ${call?'കോൾ':'അറിയിപ്പ്'} സിമുലേറ്റ് ചെയ്യാൻ “അതെ” എന്നും ഉപേക്ഷിക്കാൻ “വേണ്ട” എന്നും പറയൂ.`,
+      `${selected.owner} के लिए ${call?'कॉल':'सूचना'} का सिमुलेशन करने के लिए “हाँ” कहें या “रद्द” कहें।`
+    ),{assetId:selected.id,propose:true});
   }
   return null;
 }

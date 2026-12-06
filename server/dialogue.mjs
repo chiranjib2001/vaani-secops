@@ -23,7 +23,7 @@ export function inventoryReply(inventory, language) {
     ml:`ഇൻവെന്ററിയിൽ ${count} അസറ്റുകളുണ്ട്. അവയുടെ സുരക്ഷാ നില പറയട്ടേ?`,
     hi:`इन्वेंट्री में ${count} एसेट हैं। क्या आप उनकी सुरक्षा स्थिति जानना चाहेंगे?`
   };
-  return {answer:answers[language] || answers.en,followUp:'security',language:Object.hasOwn(answers,language)?language:'en',source:'inventory'};
+  return {answer:answers[language] || answers.en,displayText:answers.en,followUp:'security',language:Object.hasOwn(answers,language)?language:'en',source:'inventory'};
 }
 
 export function securityReply(inventory, language) {
@@ -33,7 +33,7 @@ export function securityReply(inventory, language) {
     ml:`ഗുരുതര നിലയിൽ ${critical}, ഇടത്തരം നിലയിൽ ${medium}, സുരക്ഷിത നിലയിൽ ${healthy}.${unassessed ? ` വിലയിരുത്താൻ ${unassessed} എണ്ണം ബാക്കിയുണ്ട്.` : ''} ഗുരുതര പ്രശ്നം പരിശോധിക്കണോ?`,
     hi:`${critical} गंभीर, ${medium} मध्यम और ${healthy} स्वस्थ हैं।${unassessed ? ` ${unassessed} का आकलन बाकी है।` : ''} क्या आप गंभीर समस्या देखना चाहेंगे?`
   };
-  return {answer:answers[language] || answers.en,followUp:'critical',language:Object.hasOwn(answers,language)?language:'en',source:'inventory'};
+  return {answer:answers[language] || answers.en,displayText:answers.en,followUp:'critical',language:Object.hasOwn(answers,language)?language:'en',source:'inventory'};
 }
 
 export function installedDetails(text, inventory, selected, language) {
@@ -61,5 +61,6 @@ export function installedDetails(text, inventory, selected, language) {
       software && (products ? `${asset.id} पर ${products} इंस्टॉल हैं।` : `${asset.id} का कोई सॉफ़्टवेयर दर्ज नहीं है।`)
     ]
   };
-  return {answer:(replies[language] || replies.en).filter(Boolean).join(' '),language:Object.hasOwn(replies,language)?language:'en',assetId:asset.id,source:'inventory'};
+  return {answer:(replies[language] || replies.en).filter(Boolean).join(' '),displayText:replies.en.filter(Boolean).join(' '),
+    language:Object.hasOwn(replies,language)?language:'en',assetId:asset.id,source:'inventory'};
 }

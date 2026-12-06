@@ -32,7 +32,7 @@ function searchSummary(output, inventory, language) {
     ml:`${count} പുതിയ സുരക്ഷാ അറിയിപ്പുകൾ കണ്ടെത്തി: ${names}. ഏതിനെക്കുറിച്ച് കൂടുതൽ അറിയണം?`,
     hi:`मुझे ${count} हालिया सुरक्षा सलाह मिलीं: ${names}। किसके बारे में विस्तार से बताऊँ?`
   };
-  return {answer:summaries[language] || summaries.en,language:Object.hasOwn(summaries,language)?language:'en',advisoryIds:distinct.map(row=>row.cve)};
+  return {answer:summaries[language] || summaries.en,displayText:summaries.en,language:Object.hasOwn(summaries,language)?language:'en',advisoryIds:distinct.map(row=>row.cve)};
 }
 
 export function advisoryDetail(text, choices, inferred) {
@@ -79,11 +79,12 @@ export async function checkKev(inventory, language, detail) {
       ml:`${item.dateAdded}-ന് ${name} CISA-യുടെ ചൂഷണം സ്ഥിരീകരിച്ച പട്ടികയിൽ ചേർത്തു. ${possible ? `ഇൻവെന്ററിയിൽ സാധ്യതയുള്ള പൊരുത്തം: ${possible}. ` : ''}അപ്‌ഡേറ്റ് ചെയ്യുന്നതിന് മുമ്പ് ബാധിച്ച പതിപ്പുകളും നിർമാതാവിന്റെ നിർദേശങ്ങളും പരിശോധിക്കൂ.`,
       hi:`CISA ने ${item.dateAdded} को ${name} को ज्ञात शोषित कमजोरियों की सूची में जोड़ा। ${possible ? `इन्वेंट्री में संभावित मेल: ${possible}। ` : ''}अपडेट से पहले प्रभावित संस्करण और विक्रेता के निर्देश देखें।`
     };
-    return {answer:details[language] || details.en,language:Object.hasOwn(details,language)?language:'en',
+    return {answer:details[language] || details.en,displayText:details.en,language:Object.hasOwn(details,language)?language:'en',
       sources:[{title:'CISA Known Exploited Vulnerabilities Catalog',url:catalogUrl}]};
   }
   return {
     answer:summaries[language] || summaries.en,
+    displayText:summaries.en,
     language:Object.hasOwn(summaries,language) ? language : 'en',
     advisoryIds:recent.map(item=>item.cveID),
     advisorySource:'kev',
