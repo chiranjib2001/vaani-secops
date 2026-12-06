@@ -35,3 +35,31 @@ export function securityReply(inventory, language) {
   };
   return {answer:answers[language] || answers.en,followUp:'critical',language:Object.hasOwn(answers,language)?language:'en',source:'inventory'};
 }
+
+export function installedDetails(text, inventory, selected, language) {
+  if (/vulnerab|critical|patch|സുരക്ഷ|അപാകത|ഗുരുതര|कमज़ोर|गंभीर/i.test(text)) return null;
+  const os = /\b(?:operating system|os)\b|ഓപ്പറേറ്റിങ് സിസ്റ്റം|ഓപ്പറേറ്റിംഗ് സിസ്റ്റം|ऑपरेटिंग सिस्टम|ओएस/i.test(text);
+  const software = /\bsoftware\b|സോഫ്റ്റ്[‌‍]?വെയ[ർറ]|सॉफ़्टवेयर|सॉफ्टवेयर/i.test(text)
+    || (!os && /\binstalled\b|ഇൻസ്റ്റാൾ|इंस्टॉल/i.test(text));
+  if (!software && !os) return null;
+  const query = text.toLowerCase().replace(/\b([a-z]+)[ ]+(\d{2})\b/g,'$1-$2');
+  const asset = inventory.find(item=>query.includes(item.id) || query.includes(item.ip)) || selected;
+  const named = asset.software.filter(product=>query.includes(product.toLowerCase().split(/\s+v?\d+/)[0]));
+  const products = (named.length ? named : asset.software).join(', ');
+  const system = asset.os;
+  const replies = {
+    en:[
+      os && (system ? `${asset.id} runs ${system}.` : `No operating system is recorded for ${asset.id}.`),
+      software && (products ? `${asset.id} has ${products} installed.` : `No software is recorded for ${asset.id}.`)
+    ],
+    ml:[
+      os && (system ? `${asset.id} ഉപയോഗിക്കുന്നത് ${system} ആണ്.` : `${asset.id}-ന്റെ ഓപ്പറേറ്റിങ് സിസ്റ്റം രേഖപ്പെടുത്തിയിട്ടില്ല.`),
+      software && (products ? `${asset.id}-ൽ ${products} ഇൻസ്റ്റാൾ ചെയ്തിട്ടുണ്ട്.` : `${asset.id}-ൽ സോഫ്റ്റ്‌വെയർ ഒന്നും രേഖപ്പെടുത്തിയിട്ടില്ല.`)
+    ],
+    hi:[
+      os && (system ? `${asset.id} का ऑपरेटिंग सिस्टम ${system} है।` : `${asset.id} का ऑपरेटिंग सिस्टम दर्ज नहीं है।`),
+      software && (products ? `${asset.id} पर ${products} इंस्टॉल हैं।` : `${asset.id} का कोई सॉफ़्टवेयर दर्ज नहीं है।`)
+    ]
+  };
+  return {answer:(replies[language] || replies.en).filter(Boolean).join(' '),language:Object.hasOwn(replies,language)?language:'en',assetId:asset.id,source:'inventory'};
+}

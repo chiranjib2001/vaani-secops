@@ -4,7 +4,7 @@ import {extname, resolve} from 'node:path';
 import {addedInventory, workflowReply} from './workflows.mjs';
 import {advisoryDetail,advisoryIntent,checkKev,checkGoogle} from './advisories.mjs';
 import {inputLanguage,normalizeLanguage,voiceLocale} from '../src/language.mjs';
-import {inventoryReply,isYes,knownIntent,securityReply} from './dialogue.mjs';
+import {installedDetails,inventoryReply,isYes,knownIntent,securityReply} from './dialogue.mjs';
 
 const sampleInventory = JSON.parse(await readFile(new URL('../src/inventory.json', import.meta.url)));
 const project = process.env.GOOGLE_CLOUD_PROJECT;
@@ -225,11 +225,13 @@ async function routeReply(text, input, inventory, selected, language, inferred =
   const command = securityFollowUp(text,input.followUp);
   const workflow = workflowReply(text,input,inventory,selected,{language,intent});
   if (workflow) return workflow;
-  if (intent === 'inventory_count') return inventoryReply(inventory,language);
-  if (intent === 'security_status' || /^(?:show )?(?:overall )?security status[?.! ]*$/i.test(command)) return securityReply(inventory,language);
   const detail = advisoryDetail(text,input.advisoryIds,inferred.advisoryTarget);
   const source = detail ? (input.advisorySource==='kev' ? 'kev' : 'google') : advisoryIntent(text) || ({search_choose:'choose',search_kev:'kev',search_google:'google'})[intent];
   if (source) return advisoryReply(source,inventory,language,detail);
+  const installed = installedDetails(text,inventory,selected,language);
+  if (installed) return installed;
+  if (intent === 'inventory_count') return inventoryReply(inventory,language);
+  if (intent === 'security_status' || /^(?:show )?(?:overall )?security status[?.! ]*$/i.test(command)) return securityReply(inventory,language);
   return null;
 }
 
