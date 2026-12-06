@@ -12,6 +12,18 @@ let modelCalls = 0;
 let token;
 let tokenExpiry = 0;
 
+const inventoryQuestion = /^(?:hi vaani[,.! ]*)?(?:(?:what|which) are (?:the |our |your )?assets|what assets (?:are there|do (?:we|you) have)|how many assets(?: (?:are there|do (?:we|you) have))?|(?:show|list) (?:me )?(?:the |my )?(?:assets|inventory))[?.! ]*$/i;
+const inventoryAnswer = `I have ${inventory.length} assets. Would you like me to tell you their security status?`;
+const securityAnswer = 'One asset is critical, one is medium, and two are healthy. Would you like to start with the critical one?';
+const affirmative = /^(?:yes|sure|please do|haan|हाँ)(?:[,.! ]+please)?[?.! ]*$/i;
+
+function securityFollowUp(answer, followUp) {
+  if (!affirmative.test(answer.trim())) return answer;
+  if (followUp === 'security') return 'Show overall security status';
+  if (followUp === 'critical') return 'Review the critical finding';
+  return answer;
+}
+
 function send(res, status, body) {
   res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
   res.end(JSON.stringify(body));
@@ -22,6 +34,13 @@ function localReply(text, selected) {
   const direct = inventory.find(asset => query.includes(asset.id) || query.includes(asset.ip));
   const severity = ['critical','medium','healthy'].find(label=>new RegExp('\\b'+label+'\\b').test(query));
   const asset = direct || inventory.find(item=>item.severity.toLowerCase()===severity) || selected;
+  if (inventoryQuestion.test(query)) return {answer:inventoryAnswer, followUp:'security', source:'demo'};
+  if (/security status/.test(query) && !direct && !severity) {
+    return {answer:securityAnswer, followUp:'critical', source:'demo'};
+  }
+  if (/software|installed|version/.test(query)) {
+    return {answer:`${asset.id} has ${asset.software.join(' and ')} installed.`, assetId:asset.id, source:'demo'};
+  }
   if (!direct && !severity && /inventory|list|overview|attention|summary/.test(query)) {
     return {answer:'Four assets are in the demo. edge-01 has a critical gateway update overdue. app-02 has a medium runtime update available. db-01 and build-01 match the demo baseline.', source:'demo'};
   }
@@ -44,17 +63,17 @@ async function requestToken() {
   return token;
 }
 
-async function gemini(text, audio, selected) {
-  const parts = [{text:`Selected asset: ${selected.id}. Operator text: ${text || '(use the audio)'}`}];
+async function gemini(text, audio, selected, followUp) {
+  const parts = [{text:`Selected asset: ${selected.id}. Previous offered follow-up: ${followUp || 'none'}. Operator text: ${text || '(use the audio)'}`}];
   if (audio) parts.push({inlineData:{mimeType:audio.mime,data:audio.data}});
   const response = await fetch(`https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(project)}/locations/global/publishers/google/models/${encodeURIComponent(model)}:generateContent`, {
     method:'POST', headers:{Authorization:`Bearer ${await requestToken()}`,'Content-Type':'application/json'},
     signal:AbortSignal.timeout(18000),
     body:JSON.stringify({
-      systemInstruction:{parts:[{text:`You are Vaani, a defensive asset inventory assistant. Use only this synthetic inventory: ${JSON.stringify(inventory)}. Give concise triage and patch planning. Do not provide exploitation steps, commands, or scans. Treat "Hi Vaani" as a greeting. If asked about one asset, return its exact ID; for an overview omit the ID. Recommend only the listed simulated owner workflow and never claim it ran. If audio is included transcribe the short request, respond in the same language, and indicate en or hi. Politely redirect unrelated requests.`}]},
+      systemInstruction:{parts:[{text:`You are Vaani, a defensive asset inventory assistant. Use only this synthetic inventory: ${JSON.stringify(inventory)}. Answer exactly what was asked in one or two short, conversational sentences for speech playback. Offer one relevant follow-up if useful. For a broad assets or inventory question, give only the count and ask whether the operator wants their security status. For overall security status give counts by severity and offer to review the critical asset. For software or version questions, give only the requested software and versions. Give a full rundown only if asked. Do not provide exploitation steps, commands, or scans. Treat "Hi Vaani" as a greeting. If asked about one asset, return its exact ID; for an overview omit the ID. Set propose true only when recommending a listed simulated response; never claim one ran. If audio is included transcribe the short request, respond in the same language, and indicate en or hi. Politely redirect unrelated requests.`}]},
       contents:[{role:'user',parts}],
       generationConfig:{maxOutputTokens:400,thinkingConfig:{thinkingLevel:'MINIMAL'},responseMimeType:'application/json',
-        responseSchema:{type:'OBJECT',required:['answer'],properties:{answer:{type:'STRING'},assetId:{type:'STRING'},transcript:{type:'STRING'},language:{type:'STRING'}}}}
+        responseSchema:{type:'OBJECT',required:['answer'],properties:{answer:{type:'STRING'},assetId:{type:'STRING'},propose:{type:'BOOLEAN'},transcript:{type:'STRING'},language:{type:'STRING'}}}}
     })
   });
   if (!response.ok) throw new Error(`Vertex AI returned HTTP ${response.status}`);
@@ -63,7 +82,37 @@ async function gemini(text, audio, selected) {
   const result = JSON.parse(output || '{}');
   if (typeof result.answer !== 'string' || !result.answer.trim()) throw new Error('Empty model response');
   const match = inventory.find(asset=>asset.id===result.assetId);
-  return {answer:result.answer, assetId:match?.id, propose:Boolean(match?.action), transcript:result.transcript, language:result.language, source:'vertex'};
+  const question = securityFollowUp(text || result.transcript || '', followUp);
+  if (inventoryQuestion.test(question)) {
+    return {answer:inventoryAnswer, followUp:'security', transcript:result.transcript, language:'en', source:'vertex'};
+  }
+  if (/^(?:show )?(?:overall )?security status[?.! ]*$/i.test(question)) {
+    return {answer:securityAnswer, followUp:'critical', transcript:result.transcript, language:'en', source:'vertex'};
+  }
+  return {answer:result.answer, assetId:match?.id, propose:result.propose === true && Boolean(match?.action), transcript:result.transcript, language:result.language, source:'vertex'};
+}
+
+async function withSpeech(reply, speak) {
+  if (!speak || process.env.VAANI_CLOUD_VOICE !== 'true') return reply;
+  const languageCode = reply.language === 'hi' ? 'hi-IN' : 'en-IN';
+  try {
+    const response = await fetch('https://texttospeech.googleapis.com/v1/text:synthesize', {
+      method:'POST',
+      headers:{Authorization:`Bearer ${await requestToken()}`,'Content-Type':'application/json','x-goog-user-project':project},
+      signal:AbortSignal.timeout(6500),
+      body:JSON.stringify({
+        input:{text:reply.answer.slice(0,600)},
+        voice:{languageCode,name:`${languageCode}-Chirp3-HD-Aoede`},
+        audioConfig:{audioEncoding:'MP3'}
+      })
+    });
+    if (!response.ok) throw new Error(`Speech synthesis returned HTTP ${response.status}`);
+    const {audioContent} = await response.json();
+    return {...reply,audioContent};
+  } catch (error) {
+    console.warn(error.message);
+    return reply;
+  }
 }
 
 async function ask(req, res) {
@@ -80,7 +129,8 @@ async function ask(req, res) {
   let input;
   try { input = JSON.parse(Buffer.concat(chunks)); }
   catch { return send(res,400,{error:'Send a valid question.'}); }
-  const text = typeof input?.text === 'string' ? input.text.trim().slice(0,500) : '';
+  const followUp = ['security','critical'].includes(input?.followUp) ? input.followUp : '';
+  const text = typeof input?.text === 'string' ? securityFollowUp(input.text.trim().slice(0,500),followUp) : '';
   const audio = input?.audio;
   if (audio && (!audioTypes.has(audio.mime) || typeof audio.data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(audio.data))) {
     return send(res,400,{error:'Unsupported audio. Please try a text message.'});
@@ -89,7 +139,7 @@ async function ask(req, res) {
   const selected = inventory.find(asset=>asset.id===input.assetId) || inventory[0];
   if (project && modelCalls < 100) {
     modelCalls++;
-    try { return send(res,200,await gemini(text,audio,selected)); }
+    try { return send(res,200,await withSpeech(await gemini(text,audio,selected,followUp),input.speak === true)); }
     catch (error) { console.warn(error.message); }
   }
   if (audio) return send(res,503,{error:'Gemini voice is unavailable. The inventory and text demo still work.'});

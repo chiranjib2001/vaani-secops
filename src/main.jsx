@@ -4,7 +4,7 @@ import inventory from './inventory.json';
 import './style.css';
 
 const initial = {role:'vaani', text:'Hi, I’m Vaani. Ask about an asset, review the critical finding, or choose an owner response to simulate.'};
-const suggestions = ['What needs attention?', 'Inspect edge-01', 'Review the medium finding'];
+const suggestions = ['What are the assets?', 'Inspect edge-01', 'Review the medium finding'];
 
 function App() {
   const [asset, select] = useState(inventory[0]);
@@ -20,6 +20,33 @@ function App() {
   const streamRef = useRef(null);
   const timer = useRef(null);
   const chat = useRef(null);
+  const audioPlayer = useRef(null);
+  const [followUp, setFollowUp] = useState('');
+
+  function stopSpeech() {
+    audioPlayer.current?.pause();
+    window.speechSynthesis?.cancel();
+  }
+
+  async function speakReply(reply) {
+    stopSpeech();
+    if (reply.audioContent) {
+      const player = new Audio(`data:audio/mpeg;base64,${reply.audioContent}`);
+      audioPlayer.current = player;
+      try { await player.play(); }
+      catch { setStatus('Use Play reply to hear Vaani.'); }
+      return;
+    }
+    if (!('speechSynthesis' in window)) return;
+    const utterance = new SpeechSynthesisUtterance(reply.answer);
+    const lang = reply.language === 'hi' ? 'hi-IN' : 'en-IN';
+    const matching = window.speechSynthesis.getVoices().filter(voice=>voice.lang.startsWith(lang.slice(0,2)));
+    utterance.voice = matching.find(voice=>/neerja|swara|zira|samantha|jenny|aria|female/i.test(voice.name))
+      || matching.find(voice=>voice.lang===lang) || matching[0] || null;
+    utterance.lang = utterance.voice?.lang || lang;
+    utterance.rate = 0.93;
+    window.speechSynthesis.speak(utterance);
+  }
 
   async function ask(text, audio) {
     if ((!text?.trim() && !audio) || busy) return;
@@ -30,7 +57,7 @@ function App() {
     try {
       const result = await fetch('/api/ask', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({text, audio, assetId:asset.id})
+        body:JSON.stringify({text, audio, assetId:asset.id, speak:spoken || Boolean(audio), followUp})
       });
       const reply = await result.json();
       if (!result.ok) throw new Error(reply.error);
@@ -39,13 +66,9 @@ function App() {
         select(selected);
         if (reply.propose && selected.action) propose(selected);
       }
-      setHistory(old => [...old, {role:'operator', text:text || reply.transcript || 'Voice message'}, {role:'vaani', text:reply.answer, source:reply.source}]);
-      if (spoken && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(reply.answer);
-        utterance.lang = reply.language === 'hi' ? 'hi-IN' : 'en-IN';
-        window.speechSynthesis.speak(utterance);
-      }
+      setFollowUp(reply.followUp || '');
+      setHistory(old => [...old, {role:'operator', text:text || reply.transcript || 'Voice message'}, {role:'vaani', text:reply.answer, source:reply.source, audioContent:reply.audioContent, language:reply.language}]);
+      if (spoken || audio) void speakReply(reply);
       requestAnimationFrame(() => chat.current?.scrollTo(0, chat.current.scrollHeight));
     } catch (error) {
       setStatus(error.message || 'Vaani could not respond.');
@@ -65,6 +88,7 @@ function App() {
       return;
     }
     try {
+      stopSpeech();
       const stream = await navigator.mediaDevices.getUserMedia({audio:true});
       streamRef.current = stream;
       const media = new MediaRecorder(stream);
@@ -111,8 +135,8 @@ function App() {
         </tbody></table></div>
         <div className="detail"><h3>{asset.id} <span>{asset.type}</span></h3><p className="software">{asset.software.join(' · ')}</p><strong>{asset.finding}</strong><p>{asset.evidence}</p>{asset.action&&<button className="outline" disabled={busy||recording} onClick={()=>propose(asset)}>{asset.action}</button>}</div>
         </section>
-        <section className="panel assistant"><div className="assistant-top"><h2><span aria-hidden="true">◈</span> Vaani</h2><label><input type="checkbox" checked={spoken} onChange={event=>setSpoken(event.target.checked)}/> Read replies aloud</label></div>
-          <div className="chat" ref={chat} role="log" aria-label="Conversation">{history.map((message,index)=><div key={index} className={'message '+message.role}><small>{message.role==='operator'?'You':message.source==='vertex'?'Vaani · Gemini':'Vaani'}</small><p>{message.text}</p></div>)}</div>
+        <section className="panel assistant"><div className="assistant-top"><h2><span aria-hidden="true">◈</span> Vaani</h2><label><input type="checkbox" checked={spoken} onChange={event=>setSpoken(event.target.checked)}/> Speak text replies</label></div>
+          <div className="chat" ref={chat} role="log" aria-label="Conversation">{history.map((message,index)=><div key={index} className={'message '+message.role}><small>{message.role==='operator'?'You':message.source==='vertex'?'Vaani · Gemini':'Vaani'}</small><p>{message.text}</p>{message.audioContent&&<button className="outline" disabled={recording} onClick={()=>speakReply({answer:message.text,audioContent:message.audioContent})}>Play reply</button>}</div>)}</div>
           {pending&&<div className="proposal"><strong>{pending.action} · {pending.id}</strong><p>{pending.owner} · Simulation only</p><button className="primary" onClick={confirm}>Confirm simulation</button> <button className="outline" onClick={()=>propose(null)}>Cancel</button></div>}
           <div className="suggestions">{suggestions.map(prompt=><button disabled={busy||recording} key={prompt} onClick={()=>ask(prompt)}>{prompt}</button>)}</div>
           <form className="input" onSubmit={event=>{event.preventDefault();ask(query);}}><input aria-label="Ask Vaani" placeholder="Hi Vaani, what needs attention?" value={query} maxLength={500} onChange={event=>setQuery(event.target.value)}/><button type="button" className="outline" onClick={microphone} disabled={busy} aria-label={recording?'Stop recording':'Record voice question'}>{recording?'Stop':'Mic'}</button><button className="primary" disabled={busy||recording||!query.trim()}>{busy?'Thinking…':'Send'}</button></form>

@@ -17,7 +17,7 @@ Open http://localhost:8080. The local text mode uses the inventory directly. To 
 ## Operator manual
 
 1. Click **edge-01** to see its address, owner, installed software and the critical finding. Ask **“Hi Vaani, why does edge-01 need attention?”**
-2. With Gemini enabled, click **Mic**, say the question, then click **Stop**. Vaani sends a short clip to Gemini for transcription and a response. **Read replies aloud** uses your browser's speech engine.
+2. With Gemini enabled, click **Mic**, say the question, then click **Stop**. Vaani sends a short clip to Gemini for transcription and reads the reply aloud. Turn on **Speak text replies** to hear answers to typed questions too.
 3. Review the evidence and choose **Call owner**. Confirm to add a simulated call to Response activity, or cancel to dismiss it.
 4. Inspect **app-02** and confirm **Notify owner** for the medium finding. Compare with **db-01**, which has no open finding.
 
@@ -42,6 +42,8 @@ gcloud run deploy vaani-secops --project="$PROJECT" --region=asia-south1 --sourc
 Skip service account creation on subsequent deployments. Project policy must permit [public access](https://docs.cloud.google.com/run/docs/authenticating/public). Open the resulting HTTPS URL in a private browser window, send a text question, record a voice question, and confirm both simulated responses. Verify the chat displays **Vaani · Gemini** when the model answers.
 
 Cloud Run uses its service identity to call [Gemini 3.5 Flash on Agent Platform](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash). The server limits clips to eight seconds in the client and limits submitted payload size, output tokens and model requests per process. The process limit resets when a Cloud Run instance restarts. Before public release, configure a [service spend cap](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps) for Agent Platform where available. The existing project billing shutdown is scheduled separately.
+
+To use the [Chirp 3 HD Aoede voice](https://docs.cloud.google.com/text-to-speech/docs/chirp3-hd), enable the Cloud Text-to-Speech API on the project and set `VAANI_CLOUD_VOICE=true` on the service. The runtime identity needs permission to consume the API in the project. If cloud speech is unavailable, Vaani uses a matching browser voice. Cloud synthesis is requested only for spoken replies and shares the per-process Gemini request limit.
 
 ## Submission and repository
 
