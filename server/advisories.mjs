@@ -89,7 +89,7 @@ export async function checkGoogle(inventory, modelUrl, token, {language, detail}
       contents:[{role:'user',parts:[{text:`${detail
         ? `Use Google Search to explain only ${detail}. In at most three short sentences give the impact, any inventory match, and the vendor's patch guidance. Only call a version affected when the linked vendor advisory establishes it.`
         : 'Use Google Search for up to three recent widely reported CVEs. Prioritize products in the inventory. Output only one line per advisory, formatted exactly CVE-ID | Product | Asset N. Omit the third field unless an authoritative vendor advisory confirms that exact installed version and package build are affected. Do not include an introduction, severity, impact, or patch guidance.'} Inventory software versions: ${JSON.stringify(rows)}.` }]}],
-      generationConfig:{maxOutputTokens:detail?360:260,thinkingConfig:{thinkingLevel:'MINIMAL'}}
+      generationConfig:{maxOutputTokens:750,thinkingConfig:{thinkingLevel:'MINIMAL'}}
     })
   });
   if (!response.ok) throw new Error(`Google Search returned HTTP ${response.status}`);
