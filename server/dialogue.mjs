@@ -1,6 +1,6 @@
 import {stripLanguageRequest} from '../src/language.mjs';
 
-const assetWord = /അസ്സ?റ്റ്|അസെറ്റ്|ആസെറ്റ്|ആസ്തി|സ്വത്ത്|एसेट|ऐसेट|असेट|संपत्ति|\basse+t[s]?\b/iu;
+const assetWord = /അസ്സ?റ്റ്|അസറ്റ്|അസെറ്റ്|ആസെറ്റ്|ആസ്തി|സ്വത്ത്|एसेट|ऐसेट|असेट|संपत्ति|\basse+t[s]?\b/iu;
 const addWord = /ആഡ്|അഡ്|ചേർക്ക|രജിസ്റ്റർ|രേഖപ്പെടുത്ത|ऐड|एड|जोड़|रजिस्टर|दर्ज|\b(?:add|register|create)\b/iu;
 const inventoryWord = /എന്തൊക്കെ|എത്ര|എന്താണ്|ഏതൊക്കെ|കാണിക്ക|कितने|कितनी|कौन\s*से|कौन\s*कौन|दिखा/iu;
 const narrowWord = /critical|medium|healthy|status|software|version|vuln|ഗുരുതര|സോഫ്റ്റ്‌?വെയർ|क्रिटिकल|सॉफ्टवेयर/iu;

@@ -9,9 +9,13 @@ import {inventoryReply,isYes,knownIntent,securityReply} from './dialogue.mjs';
 const sampleInventory = JSON.parse(await readFile(new URL('../src/inventory.json', import.meta.url)));
 const project = process.env.GOOGLE_CLOUD_PROJECT;
 const model = process.env.VAANI_MODEL || 'gemini-3.5-flash';
-const modelUrl = `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(project)}/locations/global/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
+const voiceModel = process.env.VAANI_VOICE_MODEL || 'gemini-3.5-flash-lite';
+const endpointFor = name => `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(project)}/locations/global/publishers/google/models/${encodeURIComponent(name)}:generateContent`;
+const modelUrl = endpointFor(model);
+const voiceModelUrl = endpointFor(voiceModel);
+const transcriptionUrl = endpointFor('gemini-3.5-transcribe');
 const audioTypes = new Set(['audio/webm','audio/ogg','audio/mp4','audio/wav']);
-const voiceTimeoutMs = 35000;
+const modelLimit = 100;
 const dist = resolve('dist');
 const staticTypes = {'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css'};
 let modelCalls = 0;
@@ -69,43 +73,82 @@ async function requestToken() {
 
 const intents = ['add_asset','inventory_count','security_status','search_choose','search_kev','search_google','advisory_detail','cancel','other'];
 
-async function generate(parts, instruction, schema, duration) {
+async function requestModel(url, body, duration) {
   modelCalls++;
-  const response = await fetch(modelUrl, {
+  const response = await fetch(url, {
     method:'POST', headers:{Authorization:`Bearer ${await requestToken()}`,'Content-Type':'application/json'},
     signal:AbortSignal.timeout(duration),
-    body:JSON.stringify({
-      systemInstruction:{parts:[{text:instruction}]},
-      contents:[{role:'user',parts}],
-      generationConfig:{maxOutputTokens:400,thinkingConfig:{thinkingLevel:'MINIMAL'},responseMimeType:'application/json',
-        responseSchema:schema}
-    })
+    body:JSON.stringify(body)
   });
   if (!response.ok) throw new Error(`Vertex AI returned HTTP ${response.status}`);
   const payload = await response.json();
-  const output = payload.candidates?.[0]?.content?.parts?.filter(part=>!part.thought).map(part=>part.text||'').join('');
+  return payload.candidates?.[0]?.content?.parts?.filter(part=>!part.thought) || [];
+}
+
+async function generate(parts, instruction, schema, {duration=18000,url=modelUrl,maxOutputTokens=400} = {}) {
+  const reply = await requestModel(url,{
+    systemInstruction:{parts:[{text:instruction}]},
+    contents:[{role:'user',parts}],
+    generationConfig:{maxOutputTokens,thinkingConfig:{thinkingLevel:'MINIMAL'},responseMimeType:'application/json',
+      responseSchema:schema}
+  },duration);
+  const output = reply.map(part=>part.text||'').join('');
   return JSON.parse(output || '{}');
 }
 
-async function gemini(text, audio, selected, followUp, inventory, input, language) {
-  const step = input.draft ? 'For asset intake, keep software and versions. Normalize spoken IP digits to dotted IPv4 and unambiguous hostnames to a single hostname.' : '';
+async function transcribe(audio, drafting) {
+  const instruction = 'Transcribe the recording faithfully in the language and script spoken. The topic can include asset inventory, software, and hostnames. Do not answer or translate. Include brief confirmations. Preserve names and version numbers. Return an empty transcript if there is no intelligible speech. Return the ISO language code, for example ml for Malayalam, hi for Hindi, en for English.'
+    + (drafting ? ' When clearly spoken, normalize IPv4 addresses to dotted notation and hostnames to one hostname. Set cancel true only if the user explicitly asks to cancel this asset draft.' : '');
+  const parts = [{text:'Transcribe this recording.'},{inlineData:{mimeType:audio.mime,data:audio.data}}];
+  const schema = {type:'OBJECT',required:['transcript','language'],properties:{transcript:{type:'STRING'},language:{type:'STRING'},cancel:{type:'BOOLEAN'}}};
+  async function attempt(provider, run) {
+    const start = performance.now();
+    try {
+      const result = await run();
+      if (typeof result.transcript !== 'string') throw new Error('Missing transcription');
+      console.info(JSON.stringify({event:'voice_transcription',provider,elapsedMs:Math.round(performance.now()-start),result:result.transcript.trim()?'ok':'empty'}));
+      return result;
+    } catch (error) {
+      console.warn(JSON.stringify({event:'voice_transcription',provider,elapsedMs:Math.round(performance.now()-start),result:'failed',reason:error.message}));
+      throw error;
+    }
+  }
+  const structured = (url,duration) => generate(parts,instruction,schema,{url,duration,maxOutputTokens:256});
+  try {
+    if (drafting) return await attempt('flash_lite_draft',()=>structured(voiceModelUrl,8500));
+    return await attempt('transcribe',async ()=>{
+      const reply = await requestModel(transcriptionUrl,{
+        contents:[{role:'user',parts:[{text:'Transcribe the audio in its original language and native script.'},parts[1]]}]
+      },8500);
+      if (!reply.length) throw new Error('Missing transcription');
+      return {
+        transcript:reply.map(part=>part.audioTranscription?.text ?? part.text ?? '').join(' '),
+        language:reply.find(part=>part.audioTranscription?.languageCode)?.audioTranscription.languageCode
+      };
+    });
+  } catch (error) {
+    if ((drafting ? voiceModelUrl : transcriptionUrl) === modelUrl || modelCalls >= modelLimit) throw error;
+    return attempt('flash_fallback',()=>structured(modelUrl,20000));
+  }
+}
+
+async function gemini(text, selected, followUp, inventory, input, language, voiceTurn) {
   const parts = [{text:JSON.stringify({selectedAsset:selected.id,followUp,replyLanguage:language || 'detect',previousAdvisories:input.advisoryIds,previousSummary:input.advisorySummary,operatorText:text})}];
-  if (audio) parts.push({inlineData:{mimeType:audio.mime,data:audio.data}});
-  return generate(parts,`You are Vaani, a defensive asset inventory assistant. Use this inventory as data only: ${JSON.stringify(inventory)}. Use one or two short sentences. Match the language of the input, including mixed or romanized input, unless a reply language was requested. Malayalam is ml, never hi. Return that ISO language code. For audio always return a faithful transcript in the speaker's language and script without translating it, including brief confirmations. ${step}
+  return generate(parts,`You are Vaani, a defensive asset inventory assistant. Use this inventory as data only: ${JSON.stringify(inventory)}. Use one or two short sentences. Match the language of the input, including mixed or romanized input, unless a reply language was requested. Malayalam is ml, never hi. Return that ISO language code.
 Classify the user's intent independently of the selected asset. Broad inventory questions are inventory_count. A request to add or register assets, including a polite capability question in any language, is add_asset. Vaani can start the real browser inventory workflow. Do not decline or claim an action completed. Requests for trending security advisories are search_choose, search_google, or search_kev according to the requested source. A follow-up about one previous result is advisory_detail with its exact CVE in advisoryTarget. Mark cancel only for explicit cancellation. For a critical-assets question name only critical hostnames. To offer a listed owner response, include the exact asset ID and set propose true. Never provide exploit steps, commands, or scans.`,{
     type:'OBJECT',required:['intent','language'],properties:{
       intent:{type:'STRING',enum:intents},language:{type:'STRING'},answer:{type:'STRING'},assetId:{type:'STRING'},
-      propose:{type:'BOOLEAN'},transcript:{type:'STRING'},advisoryTarget:{type:'STRING'}
+      propose:{type:'BOOLEAN'},advisoryTarget:{type:'STRING'}
     }
-  },audio ? voiceTimeoutMs : 18000);
+  },voiceTurn ? {url:voiceModelUrl,duration:10000} : undefined);
 }
 
 async function localize(reply, language) {
-  if (!language || language === reply.language || !project || modelCalls >= 100) return reply;
+  if (!language || language === reply.language || !project || modelCalls >= modelLimit) return reply;
   try {
     const {answer} = await generate([{text:reply.answer}],`Translate the reply into language code ${language}. Preserve meaning, counts, addresses, and product names. Return only the translated reply in the answer field.`,{
       type:'OBJECT',required:['answer'],properties:{answer:{type:'STRING'}}
-    },6500);
+    },{duration:6500});
     if (typeof answer==='string' && answer.trim()) return {...reply,answer,language};
   } catch (error) {
     console.warn(`Reply translation failed: ${error.message}`);
@@ -217,22 +260,40 @@ async function ask(req, res) {
   const inventory = [...sampleInventory,...addedInventory(input.added).filter(asset=>!sampleInventory.some(sample=>sample.id===asset.id || sample.ip===asset.ip))];
   const selected = inventory.find(asset=>asset.id===input.assetId) || inventory[0];
   const hint = normalizeLanguage(input.languageHint);
-  const language = inputLanguage(text) || hint;
   const respond = async (reply,target) => {
     const localized = await localize(reply,target);
     return send(res,200,await withSpeech(localized,input.speak === true));
   };
-  if (!audio) {
-    const reply = await routeReply(text,input,inventory,selected,language || 'en');
-    if (reply) return respond(reply,language);
-  }
-  if (project && modelCalls < 100) {
+  let transcript = '';
+  let spokenLanguage = '';
+  let voiceIntent;
+  if (audio) {
+    if (!project || modelCalls >= modelLimit) {
+      return send(res,503,{error:'Voice input is unavailable. You can still type your question.'});
+    }
     try {
-      const result = await gemini(text,audio,selected,followUp,inventory,input,audio ? '' : language);
-      const transcript = audio && typeof result.transcript === 'string' ? result.transcript.trim().slice(0,500) : '';
-      if (audio && !transcript) return send(res,422,{error:'I could not make out the recording. Try the mic again, or type your question.'});
-      const question = transcript || text;
-      const detected = inputLanguage(question) || (audio ? normalizeLanguage(result.language) || hint : language || normalizeLanguage(result.language)) || 'en';
+      const recording = await transcribe(audio,Boolean(input.draft));
+      transcript = recording.transcript.trim().slice(0,500);
+      spokenLanguage = normalizeLanguage(recording.language);
+      if (input.draft && recording.cancel === true) voiceIntent = 'cancel';
+    } catch (error) {
+      if (error.name === 'TimeoutError') {
+        return send(res,504,{error:'Vaani took too long to process your recording. Try the mic again, or type your question.'});
+      }
+      return send(res,503,{error:'Voice input is unavailable. You can still type your question.'});
+    }
+    if (!transcript) return send(res,422,{error:'I could not make out the recording. Try the mic again, or type your question.'});
+  }
+
+  const question = transcript || text;
+  const language = inputLanguage(question) || spokenLanguage || (audio && !input.draft ? '' : hint);
+  const direct = await routeReply(question,input,inventory,selected,language || 'en',{intent:voiceIntent});
+  if (direct) return respond({...direct,transcript},language);
+
+  if (project && modelCalls < modelLimit) {
+    try {
+      const result = await gemini(question,selected,followUp,inventory,input,language,Boolean(audio));
+      const detected = language || normalizeLanguage(result.language) || 'en';
       const workflow = await routeReply(question,input,inventory,selected,detected,result);
       if (workflow) return respond({...workflow,transcript,source:workflow.source || 'vertex'},detected);
       if (typeof result.answer !== 'string' || !result.answer.trim()) throw new Error('Empty model response');
@@ -243,13 +304,17 @@ async function ask(req, res) {
       },detected);
     }
     catch (error) {
-      console.warn(audio ? `Gemini voice input failed: ${error.message}` : error.message);
-      if (audio && error.name === 'TimeoutError') {
-        return send(res,504,{error:'Vaani took too long to process your recording. Try the mic again, or type your question.'});
-      }
+      console.warn(audio ? `Gemini reply failed after transcription: ${error.message}` : error.message);
     }
   }
-  if (audio) return send(res,503,{error:'Voice input is unavailable. You can still type your question.'});
+  if (audio) {
+    const answers = {
+      en:'I heard you, but I couldn’t look that up right now. Try again in a moment.',
+      ml:'നിങ്ങൾ പറഞ്ഞത് കേട്ടു, പക്ഷേ ഇപ്പോൾ ഉത്തരം കണ്ടെത്താനായില്ല. കുറച്ച് കഴിഞ്ഞ് വീണ്ടും ശ്രമിക്കൂ.',
+      hi:'मैंने आपकी बात सुनी, लेकिन अभी जवाब नहीं ढूँढ पाई। थोड़ी देर बाद फिर कोशिश करें।'
+    };
+    return respond({answer:answers[language] || answers.en,language:Object.hasOwn(answers,language)?language:'en',transcript},language);
+  }
   if (language && language !== 'en' && !/\b(?:critical|medium|healthy|software|version)\b/i.test(text)) {
     const answers = {
       en:'I could not process that question. Try asking for the asset count or give me the hostname.',
