@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import sampleInventory from './inventory.json';
 import {readAssets,saveAsset} from './asset-store';
 import {readSessions,saveSession} from './chat-history';
+import {romanizeChat} from './chat-romanization.mjs';
 import {voiceLocale} from './language.mjs';
 import {openVoiceCapture} from './voice-capture';
 import './style.css';
@@ -11,7 +12,17 @@ const initial = {role:'vaani', text:'Hi, I’m Vaani. Ask about an asset, review
 const suggestions = ['What are the assets?', 'Inspect edge-01', 'Review the medium finding'];
 
 function Messages({messages,replay,recording}) {
-  return messages.map((message,index)=><div key={index} className={'message '+message.role} lang={message.language}><small>{message.role==='operator'?'You':message.source==='vertex'?'Vaani · Gemini':'Vaani'}</small><p>{message.text}</p>{message.sources?.length>0&&<ul className="sources">{message.sources.map((source,i)=><li key={i}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>)}</ul>}{message.searchSuggestions&&<iframe className="search-suggestions" title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={message.searchSuggestions}/ >}{message.audioContent&&replay&&<button className="outline" disabled={recording} onClick={()=>replay({answer:message.text,audioContent:message.audioContent,language:message.language})}>Play reply</button>}</div>);
+  return messages.map((message,index)=>{
+    const display = romanizeChat(message.text);
+    const lang = message.language && display!==message.text ? `${message.language}-Latn` : message.language;
+    return <div key={index} className={'message '+message.role}>
+      <small>{message.role==='operator'?'You':message.source==='vertex'?'Vaani · Gemini':'Vaani'}</small>
+      <p lang={lang}>{display}</p>
+      {message.sources?.length>0&&<ul className="sources">{message.sources.map((source,i)=><li key={i}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>)}</ul>}
+      {message.searchSuggestions&&<iframe className="search-suggestions" title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={message.searchSuggestions}/>}
+      {message.audioContent&&replay&&<button className="outline" disabled={recording} onClick={()=>replay({answer:message.text,audioContent:message.audioContent,language:message.language})}>Play reply</button>}
+    </div>;
+  });
 }
 
 function App() {
@@ -207,7 +218,7 @@ function App() {
               setViewing(sessions.find(session=>session.id===event.target.value) || null);
             }}>
               <option value="">Current chat</option>
-              {sessions.filter(session=>session.id!==sessionId).map(session=><option key={session.id} value={session.id}>{new Date(session.updated).toLocaleDateString()} · {session.title}</option>)}
+              {sessions.filter(session=>session.id!==sessionId).map(session=><option key={session.id} value={session.id}>{new Date(session.updated).toLocaleDateString()} · {romanizeChat(session.title)}</option>)}
             </select>
           </div>
           <div className="chat" ref={chat} role="log" aria-label={viewing?'Read-only conversation':'Conversation'}><Messages messages={viewing?.messages || history} replay={viewing?null:speakReply} recording={recording}/></div>
