@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import sampleInventory from './inventory.json';
 import {readAssets,saveAsset} from './asset-store';
+import {openVoiceCapture} from './voice-capture';
 import './style.css';
 
 const initial = {role:'vaani', text:'Hi, I’m Vaani. Ask about an asset, review the critical finding, or choose an owner response to simulate.'};
@@ -19,15 +20,19 @@ function App() {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [recording, setRecording] = useState(false);
-  const [spoken, setSpoken] = useState(false);
-  const recorder = useRef(null);
-  const streamRef = useRef(null);
-  const timer = useRef(null);
+  const [spoken, setSpoken] = useState(true);
+  const [handsFree, setHandsFree] = useState(true);
+  const capture = useRef(null);
+  const openingMic = useRef(false);
+  const autoListen = useRef(true);
+  const micPermissionFailed = useRef(false);
+  const latestAsk = useRef(null);
   const chat = useRef(null);
   const audioPlayer = useRef(null);
   const [followUp, setFollowUp] = useState('');
   useEffect(()=>{
     readAssets().then(setAdded).catch(()=>setStatus('Saved assets could not be loaded in this browser.'));
+    return ()=>capture.current?.();
   },[]);
 
   function stopSpeech() {
@@ -35,11 +40,16 @@ function App() {
     window.speechSynthesis?.cancel();
   }
 
+  function continueConversation() {
+    if (autoListen.current && !micPermissionFailed.current) void microphone(true);
+  }
+
   async function speakReply(reply) {
     stopSpeech();
     if (reply.audioContent) {
       const player = new Audio(`data:audio/mpeg;base64,${reply.audioContent}`);
       audioPlayer.current = player;
+      player.onended = continueConversation;
       try { await player.play(); }
       catch { setStatus('Use Play reply to hear Vaani.'); }
       return;
@@ -52,6 +62,7 @@ function App() {
       || matching.find(voice=>voice.lang===lang) || matching[0] || null;
     utterance.lang = utterance.voice?.lang || lang;
     utterance.rate = 0.93;
+    utterance.onend = continueConversation;
     window.speechSynthesis.speak(utterance);
   }
 
@@ -82,7 +93,8 @@ function App() {
       if (selected) select(selected);
       propose(reply.propose && selected?.action ? selected : null);
       setFollowUp(reply.followUp || '');
-      setHistory(old => [...old, {role:'operator', text:text || reply.transcript || 'Voice message'}, {role:'vaani', text:reply.answer, source:reply.source, audioContent:reply.audioContent, language:reply.language}]);
+      setHistory(old => [...old, {role:'operator', text:text || reply.transcript || 'Voice message'}, {role:'vaani', text:reply.answer, source:reply.source, audioContent:reply.audioContent, language:reply.language,sources:reply.sources,searchSuggestions:reply.searchSuggestions}]);
+      setAdvisoryChoice(reply.advisoryChoice === true);
       if (spoken || audio) void speakReply(reply);
       requestAnimationFrame(() => chat.current?.scrollTo(0, chat.current.scrollHeight));
     } catch (error) {
@@ -91,44 +103,41 @@ function App() {
       setBusy(false);
     }
   }
+  latestAsk.current = ask;
+  const [advisoryChoice,setAdvisoryChoice] = useState(false);
 
-  async function microphone() {
-    if (busy) return;
-    if (recorder.current?.state === 'recording') {
-      recorder.current.stop();
+  async function microphone(automatic=false) {
+    if (openingMic.current) return;
+    if (capture.current) {
+      if (!automatic) capture.current();
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
       setStatus('Microphone recording needs a supported browser and HTTPS or localhost.');
       return;
     }
+    openingMic.current = true;
     try {
       stopSpeech();
-      const stream = await navigator.mediaDevices.getUserMedia({audio:true});
-      streamRef.current = stream;
-      const media = new MediaRecorder(stream);
-      recorder.current = media;
-      const chunks = [];
-      media.ondataavailable = event => chunks.push(event.data);
-      media.onstop = () => {
-        clearTimeout(timer.current);
-        stream.getTracks().forEach(track => track.stop());
-        streamRef.current = null;
-        setRecording(false);
-        const blob = new Blob(chunks, {type:media.mimeType});
-        if (!blob.size) return;
-        const reader = new FileReader();
-        reader.onload = () => ask('', {mime:media.mimeType.split(';')[0], data:reader.result.split(',')[1]});
-        reader.onerror = () => setStatus('The recording could not be read. Try the text input.');
-        reader.readAsDataURL(blob);
-      };
-      media.start();
+      capture.current = await openVoiceCapture({
+        onStop:()=>{capture.current=null;setRecording(false);setStatus('');},
+        onTimeout:()=>setStatus('Microphone paused after 30 seconds of silence.'),
+        onSpeech:()=>setStatus('Hearing you…'),
+        onClip:clip=>{
+          const reader = new FileReader();
+          reader.onload = ()=>latestAsk.current('',{mime:clip.type.split(';')[0],data:reader.result.split(',')[1]});
+          reader.onerror = ()=>setStatus('The recording could not be read. Try typing instead.');
+          reader.readAsDataURL(clip);
+        }
+      });
+      micPermissionFailed.current = false;
       setRecording(true);
-      setStatus('Recording for up to 8 seconds. Press Stop to send.');
-      timer.current = setTimeout(() => { if (media.state === 'recording') media.stop(); }, 8000);
+      setStatus('Listening. The microphone pauses after 30 seconds of silence.');
     } catch {
-      streamRef.current?.getTracks().forEach(track => track.stop());
+      micPermissionFailed.current = true;
       setStatus('Microphone unavailable. You can type your question below.');
+    } finally {
+      openingMic.current = false;
     }
   }
 
@@ -138,7 +147,7 @@ function App() {
   }
 
   return <div className="shell">
-    <header className="mast"><div className="logo" aria-hidden="true">◈</div><strong>vaani<span> / secops</span></strong><span className="tag"><i /> Synthetic demo</span></header>
+    <header className="mast"><div className="logo" aria-hidden="true">◈</div><strong>vaani<span> / secops</span></strong></header>
     <main>
       <section className="intro"><h1>Asset operations</h1><p>Review findings and coordinate a response with Vaani.</p></section>
       <div className="stats">{['Assets','Critical','Medium','Healthy'].map((label,index)=><div key={label}><span>{label}</span><strong className={label.toLowerCase()}>{index ? inventory.filter(a=>a.severity===label).length : inventory.length}</strong></div>)}</div>
@@ -146,14 +155,14 @@ function App() {
         <section className="panel inventory"><div className="assistant-top"><h2>Asset inventory</h2><button className="outline" disabled={busy||recording||Boolean(draft)} onClick={()=>ask('Add an asset')}>Add asset</button></div><div className="table-wrap"><table><thead><tr><th>Host / IP</th><th>Team</th><th>Status</th></tr></thead><tbody>
           {inventory.map(item=><tr key={item.id} className={asset.id===item.id?'selected':''}><td><button className="host" aria-pressed={asset.id===item.id} onClick={()=>{select(item);propose(null);}}>{item.id}</button><small>{item.ip}</small></td><td>{item.owner}</td><td><span className={'badge '+item.severity.toLowerCase()}>{item.severity}</span></td></tr>)}
         </tbody></table></div>
-        <div className="detail"><h3>{asset.id} <span>{asset.type}</span></h3><p className="software">{asset.software.join(' · ') || 'No software recorded'}</p><strong>{asset.finding}</strong><p>{asset.evidence}</p>{asset.action&&<button className="outline" disabled={busy||recording||Boolean(draft)} onClick={()=>propose(asset)}>{asset.action}</button>}</div>
+        <div className="detail"><h3>{asset.id} <span>{asset.type}</span></h3><p><strong>Operating system</strong> · {asset.os || 'Unknown'}</p><p className="software"><strong>Installed software</strong> · {asset.software.join(' · ') || 'No software recorded'}</p><strong>{asset.finding}</strong><p>{asset.evidence}</p>{asset.action&&<button className="outline" disabled={busy||recording||Boolean(draft)} onClick={()=>propose(asset)}>{asset.action}</button>}</div>
         </section>
-        <section className="panel assistant"><div className="assistant-top"><h2><span aria-hidden="true">◈</span> Vaani</h2><label><input type="checkbox" checked={spoken} onChange={event=>setSpoken(event.target.checked)}/> Speak text replies</label></div>
-          <div className="chat" ref={chat} role="log" aria-label="Conversation">{history.map((message,index)=><div key={index} className={'message '+message.role}><small>{message.role==='operator'?'You':message.source==='vertex'?'Vaani · Gemini':'Vaani'}</small><p>{message.text}</p>{message.audioContent&&<button className="outline" disabled={recording} onClick={()=>speakReply({answer:message.text,audioContent:message.audioContent})}>Play reply</button>}</div>)}</div>
+        <section className="panel assistant"><div className="assistant-top"><h2><span aria-hidden="true">◈</span> Vaani</h2><div><label><input type="checkbox" checked={spoken} onChange={event=>setSpoken(event.target.checked)}/> Speak text replies</label> <label><input type="checkbox" checked={handsFree} onChange={event=>{autoListen.current=event.target.checked;setHandsFree(event.target.checked);if (!event.target.checked) capture.current?.();}}/> Hands-free</label></div></div>
+          <div className="chat" ref={chat} role="log" aria-label="Conversation">{history.map((message,index)=><div key={index} className={'message '+message.role}><small>{message.role==='operator'?'You':message.source==='vertex'?'Vaani · Gemini':'Vaani'}</small><p>{message.text}</p>{message.sources?.length>0&&<ul className="sources">{message.sources.map((source,i)=><li key={i}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>)}</ul>}{message.searchSuggestions&&<iframe className="search-suggestions" title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={message.searchSuggestions}/ >}{message.audioContent&&<button className="outline" disabled={recording} onClick={()=>speakReply({answer:message.text,audioContent:message.audioContent})}>Play reply</button>}</div>)}</div>
           {pending&&<div className="proposal"><strong>{pending.action} · {pending.id}</strong><p>{pending.owner} · Simulation only</p><button className="primary" disabled={busy||recording} onClick={()=>ask('Yes')}>Confirm simulation</button> <button className="outline" disabled={busy||recording} onClick={()=>ask('Cancel')}>Cancel</button></div>}
-          {draft&&<div className="proposal"><strong>New asset</strong>{Object.entries(draft).length>0&&<p>{[draft.id,draft.ip,draft.type,draft.owner,draft.software?.join(', ') || (draft.software?'No software recorded':null)].filter(Boolean).join(' · ')}</p>}{draft.software&&<button className="primary" disabled={busy||recording} onClick={()=>ask('Save')}>Save asset</button>} <button className="outline" disabled={busy||recording} onClick={()=>ask('Cancel')}>Cancel</button></div>}
-          {!draft&&<div className="suggestions">{suggestions.map(prompt=><button disabled={busy||recording} key={prompt} onClick={()=>ask(prompt)}>{prompt}</button>)}</div>}
-          <form className="input" onSubmit={event=>{event.preventDefault();ask(query);}}><input aria-label="Ask Vaani" placeholder="Hi Vaani, what needs attention?" value={query} maxLength={500} onChange={event=>setQuery(event.target.value)}/><button type="button" className="outline" onClick={microphone} disabled={busy} aria-label={recording?'Stop recording':'Record voice question'}>{recording?'Stop':'Mic'}</button><button className="primary" disabled={busy||recording||!query.trim()}>{busy?'Thinking…':'Send'}</button></form>
+          {draft&&<div className="proposal"><strong>New asset</strong>{Object.entries(draft).length>0&&<p>{[draft.id,draft.ip,draft.type,draft.owner,draft.os,draft.software?.join(', ') || (draft.software?'No software recorded':null)].filter(Boolean).join(' · ')}</p>}{draft.software&&<button className="primary" disabled={busy||recording} onClick={()=>ask('Save')}>Save asset</button>} <button className="outline" disabled={busy||recording} onClick={()=>ask('Cancel')}>Cancel</button></div>}
+          {!draft&&<div className="suggestions">{(advisoryChoice?['Check CISA KEV','Google Search for trending vulnerabilities']:[...suggestions,'Trending vulnerabilities']).map(prompt=><button disabled={busy||recording} key={prompt} onClick={()=>ask(prompt)}>{prompt}</button>)}</div>}
+          <form className="input" onSubmit={event=>{event.preventDefault();if (!recording) ask(query);}}><input aria-label="Ask Vaani" placeholder="Hi Vaani, what needs attention?" value={query} maxLength={500} onChange={event=>setQuery(event.target.value)}/><button type="button" className="outline" onClick={()=>microphone()} disabled={busy} aria-label={recording?'Stop recording':'Record voice question'}>{recording?'Stop':'Mic'}</button><button className="primary" disabled={busy||recording||!query.trim()}>{busy?'Thinking…':'Send'}</button></form>
           <p role="status" className="status">{status || 'Use Mic, then say “Hi Vaani” and ask your question.'}</p>
         </section>
       </div>

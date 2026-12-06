@@ -1,6 +1,6 @@
 # Vaani SecOps
 
-Vaani helps a demo operator understand software findings and choose an owner response. The four assets, addresses, versions, findings and owner teams are synthetic. The demo has no network scanner, live targets, or calling and notification integrations.
+Vaani helps an operator understand inventory findings and choose an owner response. The starter records are illustrative, and owner responses are simulated.
 
 ## Run locally
 
@@ -17,13 +17,15 @@ Open http://localhost:8080. The local text mode uses the inventory directly. To 
 ## Operator manual
 
 1. Click **edge-01** to see its address, owner, installed software and the critical finding. Ask **“Hi Vaani, why does edge-01 need attention?”**
-2. With Gemini enabled, click **Mic**, say the question, then click **Stop**. Vaani sends a short clip to Gemini for transcription and reads the reply aloud. Turn on **Speak text replies** to hear answers to typed questions too.
+2. With Gemini enabled, allow microphone access when your browser asks. **Speak text replies** and **Hands-free** start enabled. Vaani listens again after reading a reply, submits the question when you pause, and stops listening after 30 seconds without speech.
 3. Review the evidence and choose **Call owner**. Say or type **“yes”**, or click **Confirm simulation**, to log the simulated call. Vaani confirms completion in chat. **Cancel** dismisses the response.
 4. Inspect **app-02** and confirm **Notify owner** for the medium finding. Compare with **db-01**, which has no open finding.
 
-“Hi Vaani” works as a greeting after pressing Mic. Activity is local to the current page and clears on refresh. The service does not save audio recordings or transcripts. Use the demo with fictional examples only.
+“Hi Vaani” works as a greeting. Activity is local to the current page and clears on refresh. The service does not save audio recordings or transcripts.
 
-Choose **Add asset** or say **“Add an asset.”** Vaani asks for a hostname, a demo IP address, an asset type, an owner team, and software names with versions. Review the preview and say **“save”** or click **Save asset**. The record is stored in this browser's database, survives refresh, and appears as **Unassessed**. Each browser has its own added assets. The demo accepts addresses from 192.0.2.0/24, 198.51.100.0/24, and 203.0.113.0/24.
+Choose **Add asset** or say **“Add an asset.”** Vaani asks for a hostname, IP address, asset type, owner team, OS and version, and software names with versions where available. Review the preview and say **“save”** or click **Save asset**. The record is stored in this browser's database, survives refresh, and appears as **Unassessed**. Inventory entry accepts addresses from 192.0.2.0/24, 198.51.100.0/24, and 203.0.113.0/24.
+
+Ask **“Trending vulnerabilities”** and choose **CISA KEV** or **Google Search**. CISA KEV lists known exploited vulnerabilities and lets Vaani flag possible product matches. The Google Search option uses current vendor advisories and includes source links. Confirm affected ranges and package builds in the linked vendor advisories.
 
 ## Deploy on Google Cloud
 
@@ -37,7 +39,7 @@ gcloud iam service-accounts create vaani-runtime --display-name="Vaani demo runt
 gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$RUNTIME" --role=roles/aiplatform.user
 gcloud run deploy vaani-secops --project="$PROJECT" --region=asia-south1 --source=. \
   --service-account="$RUNTIME" --no-invoker-iam-check \
-  --min-instances=0 --max-instances=1 --timeout=30 \
+  --min-instances=0 --max-instances=1 --timeout=55 \
   --set-env-vars="GOOGLE_CLOUD_PROJECT=$PROJECT"
 ```
 

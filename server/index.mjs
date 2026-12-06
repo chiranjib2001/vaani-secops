@@ -2,14 +2,17 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {extname, resolve} from 'node:path';
 import {addedInventory, workflowReply} from './workflows.mjs';
+import {advisoryIntent,checkKev,checkGoogle} from './advisories.mjs';
 
 const sampleInventory = JSON.parse(await readFile(new URL('../src/inventory.json', import.meta.url)));
 const project = process.env.GOOGLE_CLOUD_PROJECT;
 const model = process.env.VAANI_MODEL || 'gemini-3.5-flash';
+const modelUrl = `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(project)}/locations/global/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
 const audioTypes = new Set(['audio/webm','audio/ogg','audio/mp4','audio/wav']);
 const dist = resolve('dist');
 const staticTypes = {'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css'};
 let modelCalls = 0;
+let searchCalls = 0;
 let token;
 let tokenExpiry = 0;
 
@@ -44,7 +47,8 @@ function localReply(text, selected, inventory) {
   if (/security status/.test(query) && !direct && !severity) {
     return {answer:securityAnswer(inventory), followUp:'critical', source:'demo'};
   }
-  if (/software|installed|version/.test(query)) {
+  if (/software|installed|version|operating system|\bos\b/.test(query)) {
+    if (/operating system|\bos\b/.test(query) && !/software/.test(query)) return {answer:`${asset.id} runs ${asset.os || 'an unrecorded operating system'}.`,assetId:asset.id,source:'inventory'};
     return {answer:asset.software.length?`${asset.id} has ${asset.software.join(' and ')} installed.`:`No software has been recorded for ${asset.id}.`, assetId:asset.id, source:'demo'};
   }
   if (!direct && !severity && /inventory|list|overview|attention|summary/.test(query)) {
@@ -73,7 +77,7 @@ async function gemini(text, audio, selected, followUp, inventory, input) {
   const step = input.draft ? 'Transcribe the next asset intake answer faithfully. Keep software version numbers. Normalize spoken IP digits to dotted IPv4 notation and spoken hostnames to a single valid hostname when unambiguous.' : '';
   const parts = [{text:`Selected asset: ${selected.id}. Previous offered follow-up: ${followUp || 'none'}. ${step} Operator text: ${text || '(use the audio)'}`}];
   if (audio) parts.push({inlineData:{mimeType:audio.mime,data:audio.data}});
-  const response = await fetch(`https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(project)}/locations/global/publishers/google/models/${encodeURIComponent(model)}:generateContent`, {
+  const response = await fetch(modelUrl, {
     method:'POST', headers:{Authorization:`Bearer ${await requestToken()}`,'Content-Type':'application/json'},
     signal:AbortSignal.timeout(18000),
     body:JSON.stringify({
@@ -127,6 +131,19 @@ async function withSpeech(reply, speak) {
   }
 }
 
+async function advisoryReply(intent, inventory) {
+  if (intent === 'choose') return {answer:'Would you like me to check CISA KEV for known exploited vulnerabilities, or use Google Search for recent advisories and coverage?',advisoryChoice:true};
+  if (intent === 'google' && (!project || searchCalls >= 20)) return {answer:'Google Search is currently unavailable. I can check CISA KEV instead.',advisoryChoice:true};
+  try {
+    if (intent==='kev') return await checkKev(inventory);
+    searchCalls++;
+    return await checkGoogle(inventory,modelUrl,await requestToken());
+  } catch (error) {
+    console.warn(error.message);
+    return {answer:`${intent==='kev'?'CISA KEV':'Google Search'} could not return verifiable results. Try the other source or check again later.`,advisoryChoice:true};
+  }
+}
+
 async function ask(req, res) {
   let size = 0;
   const chunks = [];
@@ -151,13 +168,21 @@ async function ask(req, res) {
   const inventory = [...sampleInventory,...addedInventory(input.added).filter(asset=>!sampleInventory.some(sample=>sample.id===asset.id || sample.ip===asset.ip))];
   const selected = inventory.find(asset=>asset.id===input.assetId) || inventory[0];
   const workflow = audio ? null : workflowReply(input.text, input, inventory, selected);
+  const intent = !audio && !workflow && advisoryIntent(text);
   if (project && modelCalls < 100) {
     modelCalls++;
-    try { return send(res,200,await withSpeech(workflow || await gemini(text,audio,selected,followUp,inventory,input),input.speak === true)); }
+    try {
+      let reply = workflow || (intent ? await advisoryReply(intent,inventory) : await gemini(text,audio,selected,followUp,inventory,input));
+      const spokenIntent = !input.draft && audio && advisoryIntent(reply.transcript);
+      if (spokenIntent && !reply.completed && !reply.draft) {
+        reply = {...await advisoryReply(spokenIntent,inventory),transcript:reply.transcript,language:reply.language};
+      }
+      return send(res,200,await withSpeech(reply,input.speak === true));
+    }
     catch (error) { console.warn(error.message); }
   }
-  if (audio) return send(res,503,{error:'Gemini voice is unavailable. The inventory and text demo still work.'});
-  return send(res,200,workflow || localReply(text,selected,inventory));
+  if (audio) return send(res,503,{error:'Voice input is unavailable. You can still type your question.'});
+  return send(res,200,workflow || (intent ? await advisoryReply(intent,inventory) : localReply(text,selected,inventory)));
 }
 
 createServer(async (req,res)=>{

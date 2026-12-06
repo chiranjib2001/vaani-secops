@@ -4,13 +4,14 @@ const confirmation = /^(?:(?:yes|yeah|sure|confirm|go ahead|please do|haan|ह�
 const cancel = /^(?:no|cancel|never mind|stop)[?.! ]*$/i;
 const requestCall = /^(?:(?:yes|yeah|okay|ok|please)[\s,.!]+)*(?:call|phone) (?:the )?(?:asset )?owner[?.! ]*$/i;
 const requestNotice = /^(?:(?:yes|yeah|okay|ok|please)[\s,.!]+)*(?:notify|message) (?:the )?(?:asset )?owner[?.! ]*$/i;
-const steps = ['id','ip','type','owner','software'];
+const steps = ['id','ip','type','owner','os','software'];
 const prompts = {
   id:'What hostname should I use for the new asset?',
-  ip:'What is its demo IP address? For example, 192.0.2.50.',
+  ip:'What is its inventory IP address? For example, 192.0.2.50.',
   type:'What kind of asset is it? For example, a database server.',
   owner:'Which team owns it?',
-  software:'What software and versions are installed? Separate entries with commas, or say none.'
+  os:'What operating system and version does it run? For example, Ubuntu 24.04. Say unknown if you don’t have the information.',
+  software:'What software is installed? Include the versions you know, separate entries with commas, or say none.'
 };
 
 function clean(value, limit = 100) {
@@ -26,7 +27,7 @@ function validate(field, value) {
   if (field === 'software') {
     if (/^(none|unknown)[.! ]*$/i.test(value)) return [];
     const entries = value.split(/\s*[,;]\s*|\s+and\s+/i).map(item=>item.trim()).filter(Boolean);
-    return entries.length && entries.length <= 8 && entries.every(item=>/\d/.test(item)) ? entries : null;
+    return entries.length && entries.length <= 8 ? entries : null;
   }
   return value || null;
 }
@@ -46,16 +47,16 @@ export function normalizeDraft(input) {
 
 export function addedInventory(input) {
   if (!Array.isArray(input)) return [];
-  return input.slice(0,25).map(normalizeDraft).filter(draft=>Array.isArray(draft.software)).map(draft=>({
+  return input.slice(0,25).map(asset=>normalizeDraft({...asset,os:asset?.os || 'Unknown'})).filter(draft=>Array.isArray(draft.software)).map(draft=>({
     ...draft,severity:'Unassessed',finding:'Awaiting assessment',evidence:'Added through Vaani. No assessment has been recorded.',action:null
   }));
 }
 
 export function workflowReply(text, input, inventory, selected) {
   const command = text.trim().replace(/^hi vaani[,.! ]+/i,'');
-  const reply = (answer, extra = {}) => ({answer,source:'demo',...extra});
+  const reply = (answer, extra = {}) => ({answer,source:'inventory',...extra});
   if (/^(?:(?:i (?:want|would like) to|can you|please) )?(?:add|register|create) (?:a |an |the |new )?(?:new )?asset(?: to (?:the |my )?inventory)?[?.! ]*$/i.test(command)) {
-    if (inventory.filter(item=>item.severity==='Unassessed').length >= 25) return reply('This demo inventory already has 25 added assets.');
+    if (inventory.filter(item=>item.severity==='Unassessed').length >= 25) return reply('This inventory already has 25 added assets.');
     return reply(prompts.id,{draft:{}});
   }
   if (input.draft && typeof input.draft === 'object') {
@@ -68,7 +69,7 @@ export function workflowReply(text, input, inventory, selected) {
       return reply(`I added ${draft.id} to your inventory. Its security status is unassessed.`,{newAsset:addedInventory([draft])[0]});
     }
     const value = validate(field,clean(command,field==='software'?400:100).replace(/\.$/,''));
-    if (value === null) return reply(field==='software'?'Include versions, such as PostgreSQL 16.6, or say none.':prompts[field],{draft});
+    if (value === null) return reply(prompts[field],{draft});
     if ((field==='id' || field==='ip') && inventory.some(item=>item[field]===value)) return reply(`That ${field==='id'?'hostname':'IP address'} is already in use. ${prompts[field]}`,{draft});
     draft[field] = value;
     const next = steps.find(step=>draft[step] === undefined);
