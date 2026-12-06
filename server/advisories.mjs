@@ -7,7 +7,7 @@ export function advisoryIntent(text = '') {
   if (/\b(?:exploit (?:code|steps)|payload|proof.of.concept|how to exploit)\b/i.test(text)) return null;
   const subject = /\b(?:trend(?:ing|s)?|latest|recent|vulnerabilit\w*|cves?|kev|advisories)\b/i.test(text);
   if (/\b(?:cisa|kev|known exploited)\b/i.test(text)) return 'kev';
-  if (subject && /\b(?:google|web|internet|online)\b/i.test(text)) return 'google';
+  if ((subject || /\b(?:search|check|use|look)\b/i.test(text)) && /\b(?:google|web|internet|online)\b/i.test(text)) return 'google';
   return subject && /\b(?:trend(?:ing|s)?|latest|recent|news|search|look up)\b/i.test(text) ? 'choose' : null;
 }
 
