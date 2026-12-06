@@ -41,7 +41,7 @@ gcloud iam service-accounts create vaani-runtime --display-name="Vaani demo runt
 gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$RUNTIME" --role=roles/aiplatform.user
 gcloud run deploy vaani-secops --project="$PROJECT" --region=asia-south1 --source=. \
   --service-account="$RUNTIME" --no-invoker-iam-check \
-  --min-instances=0 --max-instances=1 --timeout=90 \
+  --min-instances=0 --max-instances=1 --timeout=115 \
   --set-env-vars="GOOGLE_CLOUD_PROJECT=$PROJECT"
 ```
 

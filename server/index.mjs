@@ -153,7 +153,14 @@ async function advisoryReply(intent, inventory, language, detail) {
     return await checkGoogle(inventory,modelUrl,await requestToken(),{language,detail});
   } catch (error) {
     console.warn(error.message);
-    return {answer:`${intent==='kev'?'CISA KEV':'Google Search'} could not return verifiable results. Try the other source or check again later.`,language:'en',advisoryChoice:true};
+    const source = intent==='kev' ? 'CISA KEV' : 'Google Search';
+    const timedOut = error.name === 'TimeoutError';
+    const messages = {
+      en:timedOut ? `${source} took too long. Try again or choose the other source.` : `${source} could not return verifiable results. Try the other source or check again later.`,
+      ml:timedOut ? `${source} പ്രതികരിക്കാൻ വൈകി. വീണ്ടും ശ്രമിക്കുകയോ മറ്റൊരു ഉറവിടം തിരഞ്ഞെടുക്കുകയോ ചെയ്യൂ.` : `${source} വഴി സ്ഥിരീകരിക്കാവുന്ന ഫലങ്ങൾ ലഭിച്ചില്ല. മറ്റൊരു ഉറവിടം പരീക്ഷിക്കൂ.`,
+      hi:timedOut ? `${source} से जवाब आने में देर हुई। फिर कोशिश करें या दूसरा स्रोत चुनें।` : `${source} से सत्यापित नतीजे नहीं मिले। दूसरा स्रोत चुनें।`
+    };
+    return {answer:messages[language] || messages.en,language:Object.hasOwn(messages,language)?language:'en',advisoryChoice:true};
   }
 }
 
