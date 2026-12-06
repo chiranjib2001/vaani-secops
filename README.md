@@ -21,11 +21,13 @@ Open http://localhost:8080. The local text mode uses the inventory directly. To 
 3. Review the evidence and choose **Call owner**. Say or type **“yes”**, or click **Confirm simulation**, to log the simulated call. Vaani confirms completion in chat. **Cancel** dismisses the response.
 4. Inspect **app-02** and confirm **Notify owner** for the medium finding. Compare with **db-01**, which has no open finding.
 
-“Hi Vaani” works as a greeting. Activity is local to the current page and clears on refresh. The service does not save audio recordings or transcripts.
+“Hi Vaani” works as a greeting. Vaani detects the operator’s language, including Malayalam and Hindi, and uses it for the written and spoken reply. You can also request a language explicitly, for example “What are the assets in Malayalam?”
+
+Use **New chat** to start a separate conversation. The **Previous conversations** selector opens saved conversations in read-only mode, up to 20 sessions in the same browser profile. History contains chat text and source links. It does not use IP addresses or store audio recordings, and it does not sync between devices. Response activity resets on refresh.
 
 Choose **Add asset** or say **“Add an asset.”** Vaani asks for a hostname, IP address, asset type, owner team, OS and version, and software names with versions where available. Review the preview and say **“save”** or click **Save asset**. The record is stored in this browser's database, survives refresh, and appears as **Unassessed**. Inventory entry accepts addresses from 192.0.2.0/24, 198.51.100.0/24, and 203.0.113.0/24.
 
-Ask **“Trending vulnerabilities”** and choose **CISA KEV** or **Google Search**. CISA KEV lists known exploited vulnerabilities and lets Vaani flag possible product matches. The Google Search option uses current vendor advisories and includes source links. Confirm affected ranges and package builds in the linked vendor advisories.
+Ask **“Trending vulnerabilities”** and choose **CISA KEV** or **Google Search**. Vaani summarizes the products and CVE IDs, then asks which item to explain. Select a CVE, name it, or ask about the first, second, or third result. Source links support the summary and the follow-up. Confirm affected ranges and package builds in the linked vendor advisories.
 
 ## Deploy on Google Cloud
 
@@ -47,7 +49,7 @@ Skip service account creation on subsequent deployments. Project policy must per
 
 Cloud Run uses its service identity to call [Gemini 3.5 Flash on Agent Platform](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash). The server limits clips to eight seconds in the client and limits submitted payload size, output tokens and model requests per process. The process limit resets when a Cloud Run instance restarts. Before public release, configure a [service spend cap](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps) for Agent Platform where available. The existing project billing shutdown is scheduled separately.
 
-To use the [Chirp 3 HD Aoede voice](https://docs.cloud.google.com/text-to-speech/docs/chirp3-hd), enable the Cloud Text-to-Speech API on the project and set `VAANI_CLOUD_VOICE=true` on the service. The runtime identity needs permission to consume the API in the project. If cloud speech is unavailable, Vaani uses a matching browser voice. Cloud synthesis is requested only for spoken replies and shares the per-process Gemini request limit.
+To use the [Chirp 3 HD Aoede voice](https://docs.cloud.google.com/text-to-speech/docs/chirp3-hd), enable the Cloud Text-to-Speech API on the project and set `VAANI_CLOUD_VOICE=true` on the service. The runtime identity needs permission to consume the API in the project. If cloud speech is unavailable, Vaani uses a matching browser voice when one is available. Cloud synthesis is requested only for spoken replies and has a separate per-process request limit.
 
 ## Submission and repository
 

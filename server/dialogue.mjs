@@ -1,0 +1,37 @@
+import {stripLanguageRequest} from '../src/language.mjs';
+
+const assetWord = /അസ്സ?റ്റ്|അസെറ്റ്|ആസെറ്റ്|ആസ്തി|സ്വത്ത്|एसेट|ऐसेट|असेट|संपत्ति|\basse+t[s]?\b/iu;
+const addWord = /ആഡ്|അഡ്|ചേർക്ക|രജിസ്റ്റർ|രേഖപ്പെടുത്ത|ऐड|एड|जोड़|रजिस्टर|दर्ज|\b(?:add|register|create)\b/iu;
+const inventoryWord = /എന്തൊക്കെ|എത്ര|എന്താണ്|ഏതൊക്കെ|കാണിക്ക|कितने|कितनी|कौन\s*से|कौन\s*कौन|दिखा/iu;
+const narrowWord = /critical|medium|healthy|status|software|version|vuln|ഗുരുതര|സോഫ്റ്റ്‌?വെയർ|क्रिटिकल|सॉफ्टवेयर/iu;
+
+export function knownIntent(text) {
+  if (!assetWord.test(text)) return '';
+  if (addWord.test(text)) return 'add_asset';
+  if (inventoryWord.test(text) && !narrowWord.test(text)) return 'inventory_count';
+  const query = stripLanguageRequest(text).replace(/\basse{2,}ts?\b/i,'assets');
+  return /^(?:hi vaani[,.! ]*)?(?:(?:what|which) are (?:the |our |your )?assets|what (?:assets|are the assets) (?:are there|do (?:we|you|i) have|i have)|how many assets(?: (?:are there|do (?:we|you|i) have))?|(?:show|list) (?:me )?(?:the |my )?(?:assets|inventory))[?.! ]*$/i.test(query)
+    ? 'inventory_count' : '';
+}
+
+export const isYes = text => /^(?:yes|sure|please do|haan|हाँ|हां|जी हाँ|അതെ|വേണം|ശരി)[?.!। ]*$/iu.test(text.trim());
+
+export function inventoryReply(inventory, language) {
+  const count = inventory.length;
+  const answers = {
+    en:`I have ${count} assets. Would you like me to tell you their security status?`,
+    ml:`ഇൻവെന്ററിയിൽ ${count} അസറ്റുകളുണ്ട്. അവയുടെ സുരക്ഷാ നില പറയട്ടേ?`,
+    hi:`इन्वेंट्री में ${count} एसेट हैं। क्या आप उनकी सुरक्षा स्थिति जानना चाहेंगे?`
+  };
+  return {answer:answers[language] || answers.en,followUp:'security',language:Object.hasOwn(answers,language)?language:'en',source:'inventory'};
+}
+
+export function securityReply(inventory, language) {
+  const [critical,medium,healthy,unassessed] = ['Critical','Medium','Healthy','Unassessed'].map(status=>inventory.filter(asset=>asset.severity===status).length);
+  const answers = {
+    en:`${critical} critical, ${medium} medium, and ${healthy} healthy.${unassessed ? ` ${unassessed} awaiting assessment.` : ''} Would you like to review the critical finding?`,
+    ml:`ഗുരുതര നിലയിൽ ${critical}, ഇടത്തരം നിലയിൽ ${medium}, സുരക്ഷിത നിലയിൽ ${healthy}.${unassessed ? ` വിലയിരുത്താൻ ${unassessed} എണ്ണം ബാക്കിയുണ്ട്.` : ''} ഗുരുതര പ്രശ്നം പരിശോധിക്കണോ?`,
+    hi:`${critical} गंभीर, ${medium} मध्यम और ${healthy} स्वस्थ हैं।${unassessed ? ` ${unassessed} का आकलन बाकी है।` : ''} क्या आप गंभीर समस्या देखना चाहेंगे?`
+  };
+  return {answer:answers[language] || answers.en,followUp:'critical',language:Object.hasOwn(answers,language)?language:'en',source:'inventory'};
+}

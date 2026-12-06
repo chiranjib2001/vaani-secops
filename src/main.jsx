@@ -2,11 +2,17 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import sampleInventory from './inventory.json';
 import {readAssets,saveAsset} from './asset-store';
+import {readSessions,saveSession} from './chat-history';
+import {voiceLocale} from './language.mjs';
 import {openVoiceCapture} from './voice-capture';
 import './style.css';
 
 const initial = {role:'vaani', text:'Hi, I’m Vaani. Ask about an asset, review the critical finding, or choose an owner response to simulate.'};
 const suggestions = ['What are the assets?', 'Inspect edge-01', 'Review the medium finding'];
+
+function Messages({messages,replay,recording}) {
+  return messages.map((message,index)=><div key={index} className={'message '+message.role} lang={message.language}><small>{message.role==='operator'?'You':message.source==='vertex'?'Vaani · Gemini':'Vaani'}</small><p>{message.text}</p>{message.sources?.length>0&&<ul className="sources">{message.sources.map((source,i)=><li key={i}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>)}</ul>}{message.searchSuggestions&&<iframe className="search-suggestions" title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={message.searchSuggestions}/ >}{message.audioContent&&replay&&<button className="outline" disabled={recording} onClick={()=>replay({answer:message.text,audioContent:message.audioContent,language:message.language})}>Play reply</button>}</div>);
+}
 
 function App() {
   const [asset, select] = useState(sampleInventory[0]);
@@ -14,6 +20,11 @@ function App() {
   const [draft, setDraft] = useState(null);
   const inventory = [...sampleInventory,...added];
   const [history, setHistory] = useState([initial]);
+  const [sessionId,setSessionId] = useState(()=>crypto.randomUUID());
+  const [sessions,setSessions] = useState([]);
+  const [viewing,setViewing] = useState(null);
+  const [language,setLanguage] = useState('');
+  const [advisory,setAdvisory] = useState({ids:[],summary:''});
   const [query, setQuery] = useState('');
   const [pending, propose] = useState(null);
   const [events, setEvents] = useState([]);
@@ -30,6 +41,14 @@ function App() {
   const chat = useRef(null);
   const audioPlayer = useRef(null);
   const [followUp, setFollowUp] = useState('');
+  useEffect(()=>{
+    try {
+      saveSession(sessionId,history);
+      setSessions(readSessions());
+    } catch {
+      setStatus('This browser could not save conversation history.');
+    }
+  },[sessionId,history]);
   useEffect(()=>{
     readAssets().then(setAdded).catch(()=>setStatus('Saved assets could not be loaded in this browser.'));
     return ()=>capture.current?.();
@@ -56,8 +75,12 @@ function App() {
     }
     if (!('speechSynthesis' in window)) return;
     const utterance = new SpeechSynthesisUtterance(reply.answer);
-    const lang = reply.language === 'hi' ? 'hi-IN' : 'en-IN';
-    const matching = window.speechSynthesis.getVoices().filter(voice=>voice.lang.startsWith(lang.slice(0,2)));
+    const lang = voiceLocale(reply.language);
+    const matching = window.speechSynthesis.getVoices().filter(voice=>voice.lang.split('-')[0]===lang.split('-')[0]);
+    if (!matching.length && reply.language && reply.language !== 'en') {
+      setStatus('A voice for this reply language is unavailable.');
+      return;
+    }
     utterance.voice = matching.find(voice=>/neerja|swara|zira|samantha|jenny|aria|female/i.test(voice.name))
       || matching.find(voice=>voice.lang===lang) || matching[0] || null;
     utterance.lang = utterance.voice?.lang || lang;
@@ -66,15 +89,16 @@ function App() {
     window.speechSynthesis.speak(utterance);
   }
 
-  async function ask(text, audio) {
-    if ((!text?.trim() && !audio) || busy) return;
+  async function ask(text, audio, useSessionLanguage=false) {
+    if ((!text?.trim() && !audio) || busy || viewing) return;
     setBusy(true);
     setStatus('');
     setQuery('');
     try {
       const result = await fetch('/api/ask', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({text, audio, assetId:asset.id, pendingId:pending?.id, added, draft, speak:spoken || Boolean(audio), followUp})
+        body:JSON.stringify({text, audio, assetId:asset.id, pendingId:pending?.id, added, draft, speak:spoken || Boolean(audio), followUp,
+          advisoryIds:advisory.ids,advisorySummary:advisory.summary,languageHint:(useSessionLanguage || draft || audio) ? language : ''})
       });
       const reply = await result.json();
       if (!result.ok) throw new Error(reply.error);
@@ -93,6 +117,8 @@ function App() {
       if (selected) select(selected);
       propose(reply.propose && selected?.action ? selected : null);
       setFollowUp(reply.followUp || '');
+      setLanguage(reply.language || '');
+      if (reply.advisoryIds?.length) setAdvisory({ids:reply.advisoryIds,summary:reply.answer});
       setHistory(old => [...old, {role:'operator', text:text || reply.transcript || 'Voice message'}, {role:'vaani', text:reply.answer, source:reply.source, audioContent:reply.audioContent, language:reply.language,sources:reply.sources,searchSuggestions:reply.searchSuggestions}]);
       setAdvisoryChoice(reply.advisoryChoice === true);
       if (spoken || audio) void speakReply(reply);
@@ -106,8 +132,24 @@ function App() {
   latestAsk.current = ask;
   const [advisoryChoice,setAdvisoryChoice] = useState(false);
 
+  function newChat() {
+    stopSpeech();
+    capture.current?.();
+    setSessionId(crypto.randomUUID());
+    setHistory([initial]);
+    setViewing(null);
+    setDraft(null);
+    propose(null);
+    setFollowUp('');
+    setLanguage('');
+    setAdvisoryChoice(false);
+    setAdvisory({ids:[],summary:''});
+    setQuery('');
+    setStatus('');
+  }
+
   async function microphone(automatic=false) {
-    if (openingMic.current) return;
+    if (openingMic.current || viewing) return;
     if (capture.current) {
       if (!automatic) capture.current();
       return;
@@ -158,12 +200,24 @@ function App() {
         <div className="detail"><h3>{asset.id} <span>{asset.type}</span></h3><p><strong>Operating system</strong> · {asset.os || 'Unknown'}</p><p className="software"><strong>Installed software</strong> · {asset.software.join(' · ') || 'No software recorded'}</p><strong>{asset.finding}</strong><p>{asset.evidence}</p>{asset.action&&<button className="outline" disabled={busy||recording||Boolean(draft)} onClick={()=>propose(asset)}>{asset.action}</button>}</div>
         </section>
         <section className="panel assistant"><div className="assistant-top"><h2><span aria-hidden="true">◈</span> Vaani</h2><div><label><input type="checkbox" checked={spoken} onChange={event=>setSpoken(event.target.checked)}/> Speak text replies</label> <label><input type="checkbox" checked={handsFree} onChange={event=>{autoListen.current=event.target.checked;setHandsFree(event.target.checked);if (!event.target.checked) capture.current?.();}}/> Hands-free</label></div></div>
-          <div className="chat" ref={chat} role="log" aria-label="Conversation">{history.map((message,index)=><div key={index} className={'message '+message.role}><small>{message.role==='operator'?'You':message.source==='vertex'?'Vaani · Gemini':'Vaani'}</small><p>{message.text}</p>{message.sources?.length>0&&<ul className="sources">{message.sources.map((source,i)=><li key={i}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>)}</ul>}{message.searchSuggestions&&<iframe className="search-suggestions" title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={message.searchSuggestions}/ >}{message.audioContent&&<button className="outline" disabled={recording} onClick={()=>speakReply({answer:message.text,audioContent:message.audioContent})}>Play reply</button>}</div>)}</div>
+          <div className="chat-history">
+            <button className="outline" type="button" disabled={busy||recording} onClick={newChat}>New chat</button>
+            <select aria-label="Previous conversations" disabled={busy||recording} value={viewing?.id || ''} onChange={event=>{
+              stopSpeech();
+              setViewing(sessions.find(session=>session.id===event.target.value) || null);
+            }}>
+              <option value="">Current chat</option>
+              {sessions.filter(session=>session.id!==sessionId).map(session=><option key={session.id} value={session.id}>{new Date(session.updated).toLocaleDateString()} · {session.title}</option>)}
+            </select>
+          </div>
+          <div className="chat" ref={chat} role="log" aria-label={viewing?'Read-only conversation':'Conversation'}><Messages messages={viewing?.messages || history} replay={viewing?null:speakReply} recording={recording}/></div>
+          {viewing ? <p className="status">Previous conversation · Read only</p> : <>
           {pending&&<div className="proposal"><strong>{pending.action} · {pending.id}</strong><p>{pending.owner} · Simulation only</p><button className="primary" disabled={busy||recording} onClick={()=>ask('Yes')}>Confirm simulation</button> <button className="outline" disabled={busy||recording} onClick={()=>ask('Cancel')}>Cancel</button></div>}
           {draft&&<div className="proposal"><strong>New asset</strong>{Object.entries(draft).length>0&&<p>{[draft.id,draft.ip,draft.type,draft.owner,draft.os,draft.software?.join(', ') || (draft.software?'No software recorded':null)].filter(Boolean).join(' · ')}</p>}{draft.software&&<button className="primary" disabled={busy||recording} onClick={()=>ask('Save')}>Save asset</button>} <button className="outline" disabled={busy||recording} onClick={()=>ask('Cancel')}>Cancel</button></div>}
-          {!draft&&<div className="suggestions">{(advisoryChoice?['Check CISA KEV','Google Search for trending vulnerabilities']:[...suggestions,'Trending vulnerabilities']).map(prompt=><button disabled={busy||recording} key={prompt} onClick={()=>ask(prompt)}>{prompt}</button>)}</div>}
+          {!draft&&<div className="suggestions">{(advisoryChoice?['Check CISA KEV','Google Search for trending vulnerabilities']:advisory.ids.length?advisory.ids:[...suggestions,'Trending vulnerabilities']).map(prompt=><button disabled={busy||recording} key={prompt} onClick={()=>ask(prompt,null,advisoryChoice || advisory.ids.includes(prompt))}>{prompt}</button>)}</div>}
           <form className="input" onSubmit={event=>{event.preventDefault();if (!recording) ask(query);}}><input aria-label="Ask Vaani" placeholder="Hi Vaani, what needs attention?" value={query} maxLength={500} onChange={event=>setQuery(event.target.value)}/><button type="button" className="outline" onClick={()=>microphone()} disabled={busy} aria-label={recording?'Stop recording':'Record voice question'}>{recording?'Stop':'Mic'}</button><button className="primary" disabled={busy||recording||!query.trim()}>{busy?'Thinking…':'Send'}</button></form>
           <p role="status" className="status">{status || 'Use Mic, then say “Hi Vaani” and ask your question.'}</p>
+          </>}
         </section>
       </div>
       <section className="panel audit"><h2>Response activity</h2>{events.length ? <ul>{events.map(event=><li key={event.id}><strong>{event.message}</strong> <span>{event.host} · {event.owner}</span><small>{event.time} · {event.id.slice(0,8)}</small></li>)}</ul> : <p>No simulated responses yet.</p>}</section>
