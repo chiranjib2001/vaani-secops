@@ -2,8 +2,8 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import sampleInventory from './inventory.json';
 import {readAssets,saveAsset} from './asset-store';
-import {readSessions,saveSession,translateSavedReplies} from './chat-history';
-import {needsEnglishText,voiceLocale} from './language.mjs';
+import {readSessions,saveSession} from './chat-history';
+import {englishVoice} from './english.mjs';
 import {openVoiceCapture} from './voice-capture';
 import './style.css';
 
@@ -12,15 +12,12 @@ const suggestions = ['What are the assets?', 'Inspect edge-01', 'Review the medi
 
 function Messages({messages,replay,recording}) {
   return messages.map((message,index)=>{
-    const reply = message.role==='vaani';
-    const display = !reply ? message.text : message.displayText
-      || (needsEnglishText(message.text,message.language) ? 'English translation is unavailable.' : message.text);
     return <div key={index} className={'message '+message.role}>
       <small>{message.role==='operator'?'You':message.source==='vertex'?'Vaani · Gemini':'Vaani'}</small>
-      <p lang={reply?'en':undefined}>{display}</p>
+      <p>{message.text}</p>
       {message.sources?.length>0&&<ul className="sources">{message.sources.map((source,i)=><li key={i}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>)}</ul>}
       {message.searchSuggestions&&<iframe className="search-suggestions" title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={message.searchSuggestions}/>}
-      {message.audioContent&&replay&&<button className="outline" disabled={recording} onClick={()=>replay({answer:message.text,audioContent:message.audioContent,language:message.language})}>Play reply</button>}
+      {message.audioContent&&replay&&<button className="outline" disabled={recording} onClick={()=>replay({answer:message.text,audioContent:message.audioContent})}>Play reply</button>}
     </div>;
   });
 }
@@ -34,7 +31,6 @@ function App() {
   const [sessionId,setSessionId] = useState(()=>crypto.randomUUID());
   const [sessions,setSessions] = useState([]);
   const [viewing,setViewing] = useState(null);
-  const [language,setLanguage] = useState('');
   const [advisory,setAdvisory] = useState({ids:[],summary:'',source:''});
   const [query, setQuery] = useState('');
   const [pending, propose] = useState(null);
@@ -52,16 +48,6 @@ function App() {
   const chat = useRef(null);
   const audioPlayer = useRef(null);
   const [followUp, setFollowUp] = useState('');
-  useEffect(()=>{
-    if (!viewing) return;
-    const controller = new AbortController();
-    translateSavedReplies(viewing,controller.signal).then(translated=>{
-      if (controller.signal.aborted || translated===viewing) return;
-      setViewing(current=>current?.id===translated.id ? translated : current);
-      setSessions(current=>current.map(session=>session.id===translated.id ? translated : session));
-    }).catch(()=>{});
-    return ()=>controller.abort();
-  },[viewing?.id]);
   useEffect(()=>{
     try {
       saveSession(sessionId,history);
@@ -86,10 +72,6 @@ function App() {
 
   async function speakReply(reply) {
     stopSpeech();
-    if (reply.speechUnavailable) {
-      setStatus('A voice reply in this language is unavailable.');
-      return;
-    }
     if (reply.audioContent) {
       const player = new Audio(`data:audio/mpeg;base64,${reply.audioContent}`);
       audioPlayer.current = player;
@@ -100,21 +82,21 @@ function App() {
     }
     if (!('speechSynthesis' in window)) return;
     const utterance = new SpeechSynthesisUtterance(reply.answer);
-    const lang = voiceLocale(reply.language);
-    const matching = window.speechSynthesis.getVoices().filter(voice=>voice.lang.split('-')[0]===lang.split('-')[0]);
-    if (!matching.length && reply.language && reply.language !== 'en') {
-      setStatus('A voice for this reply language is unavailable.');
+    const voices = window.speechSynthesis.getVoices();
+    const matching = voices.filter(voice=>/^en(?:-|$)/i.test(voice.lang));
+    if (voices.length && !matching.length) {
+      setStatus('An English voice is unavailable in this browser.');
       return;
     }
     utterance.voice = matching.find(voice=>/neerja|swara|zira|samantha|jenny|aria|female/i.test(voice.name))
-      || matching.find(voice=>voice.lang===lang) || matching[0] || null;
-    utterance.lang = utterance.voice?.lang || lang;
+      || matching.find(voice=>voice.lang===englishVoice) || matching[0] || null;
+    utterance.lang = utterance.voice?.lang || englishVoice;
     utterance.rate = 0.93;
     utterance.onend = continueConversation;
     window.speechSynthesis.speak(utterance);
   }
 
-  async function ask(text, audio, useSessionLanguage=false) {
+  async function ask(text, audio) {
     if ((!text?.trim() && !audio) || busy || viewing) return;
     setBusy(true);
     setStatus('');
@@ -123,7 +105,7 @@ function App() {
       const result = await fetch('/api/ask', {
         method:'POST', headers:{'Content-Type':'application/json'},
         body:JSON.stringify({text, audio, assetId:asset.id, pendingId:pending?.id, added, draft, speak:spoken || Boolean(audio), followUp,
-          advisoryIds:advisory.ids,advisorySummary:advisory.summary,advisorySource:advisory.source,languageHint:(useSessionLanguage || draft || audio) ? language : ''})
+          advisoryIds:advisory.ids,advisorySummary:advisory.summary,advisorySource:advisory.source})
       });
       const reply = await result.json();
       if (!result.ok) throw new Error(reply.error);
@@ -142,9 +124,8 @@ function App() {
       if (selected) select(selected);
       propose(reply.propose && selected?.action ? selected : null);
       setFollowUp(reply.followUp || '');
-      setLanguage(reply.replyLanguage || reply.language || '');
       if (reply.advisoryIds?.length) setAdvisory({ids:reply.advisoryIds,summary:reply.answer,source:reply.advisorySource});
-      setHistory(old => [...old, {role:'operator', text:text || reply.transcript || 'Voice message'}, {role:'vaani', text:reply.answer, displayText:reply.displayText, source:reply.source, audioContent:reply.audioContent, language:reply.language,sources:reply.sources,searchSuggestions:reply.searchSuggestions}]);
+      setHistory(old => [...old, {role:'operator', text:text || reply.transcript || 'Voice message'}, {role:'vaani', text:reply.answer, source:reply.source, audioContent:reply.audioContent,sources:reply.sources,searchSuggestions:reply.searchSuggestions}]);
       setAdvisoryChoice(reply.advisoryChoice === true);
       if (spoken || audio) void speakReply(reply);
       requestAnimationFrame(() => chat.current?.scrollTo(0, chat.current.scrollHeight));
@@ -166,7 +147,6 @@ function App() {
     setDraft(null);
     propose(null);
     setFollowUp('');
-    setLanguage('');
     setAdvisoryChoice(false);
     setAdvisory({ids:[],summary:'',source:''});
     setQuery('');
@@ -239,9 +219,9 @@ function App() {
           {viewing ? <p className="status">Previous conversation · Read only</p> : <>
           {pending&&<div className="proposal"><strong>{pending.action} · {pending.id}</strong><p>{pending.owner} · Simulation only</p><button className="primary" disabled={busy||recording} onClick={()=>ask('Yes')}>Confirm simulation</button> <button className="outline" disabled={busy||recording} onClick={()=>ask('Cancel')}>Cancel</button></div>}
           {draft&&<div className="proposal"><strong>New asset</strong>{Object.entries(draft).length>0&&<p>{[draft.id,draft.ip,draft.type,draft.owner,draft.os,draft.software?.join(', ') || (draft.software?'No software recorded':null)].filter(Boolean).join(' · ')}</p>}{draft.software&&<button className="primary" disabled={busy||recording} onClick={()=>ask('Save')}>Save asset</button>} <button className="outline" disabled={busy||recording} onClick={()=>ask('Cancel')}>Cancel</button></div>}
-          {!draft&&<div className="suggestions">{(advisoryChoice?['Check CISA KEV','Google Search for trending vulnerabilities']:advisory.ids.length?advisory.ids:[...suggestions,'Trending vulnerabilities']).map(prompt=><button disabled={busy||recording} key={prompt} onClick={()=>ask(prompt,null,advisoryChoice || advisory.ids.includes(prompt))}>{prompt}</button>)}</div>}
+          {!draft&&<div className="suggestions">{(advisoryChoice?['Check CISA KEV','Google Search for trending vulnerabilities']:advisory.ids.length?advisory.ids:[...suggestions,'Trending vulnerabilities']).map(prompt=><button disabled={busy||recording} key={prompt} onClick={()=>ask(prompt)}>{prompt}</button>)}</div>}
           <form className="input" onSubmit={event=>{event.preventDefault();if (!recording) ask(query);}}><input aria-label="Ask Vaani" placeholder="Hi Vaani, what needs attention?" value={query} maxLength={500} onChange={event=>setQuery(event.target.value)}/><button type="button" className="outline" onClick={()=>microphone()} disabled={busy} aria-label={recording?'Stop recording':'Record voice question'}>{recording?'Stop':'Mic'}</button><button className="primary" disabled={busy||recording||!query.trim()}>{busy?'Thinking…':'Send'}</button></form>
-          <p role="status" className="status">{status || 'Use Mic, then say “Hi Vaani” and ask your question.'}</p>
+          <p role="status" className="status">{status || 'Type a question or use Mic to speak in English.'}</p>
           </>}
         </section>
       </div>

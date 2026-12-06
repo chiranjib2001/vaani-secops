@@ -8,7 +8,7 @@ RUN npm run build
 FROM node:24-alpine
 WORKDIR /app
 COPY --from=build /app/dist ./dist
-COPY src/inventory.json src/language.mjs ./src/
+COPY src/inventory.json src/english.mjs ./src/
 COPY server ./server
 USER node
 CMD ["node", "server/index.mjs"]
