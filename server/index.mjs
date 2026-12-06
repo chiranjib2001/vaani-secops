@@ -148,11 +148,24 @@ async function advisoryReply(intent, inventory, language, detail) {
   }
   if (intent === 'google' && (!project || searchCalls >= 20)) return {answer:'Google Search is currently unavailable. I can check CISA KEV instead.',language:'en',advisoryChoice:true};
   try {
-    if (intent==='kev') return await checkKev(inventory,language);
+    if (intent==='kev') return await checkKev(inventory,language,detail);
     searchCalls++;
     return await checkGoogle(inventory,modelUrl,await requestToken(),{language,detail});
   } catch (error) {
     console.warn(error.message);
+    if (intent === 'google' && !detail) {
+      try {
+        const fallback = await checkKev(inventory,language);
+        const notices = {
+          en:'Google Search returned no verifiable results. I checked CISA KEV instead.',
+          ml:'Google Search വഴി സ്ഥിരീകരിക്കാവുന്ന ഫലങ്ങൾ ലഭിച്ചില്ല. CISA KEV പരിശോധിച്ചു.',
+          hi:'Google Search से सत्यापित नतीजे नहीं मिले। मैंने CISA KEV देखी।'
+        };
+        return {...fallback,answer:`${notices[fallback.language]} ${fallback.answer}`};
+      } catch (fallbackError) {
+        console.warn(fallbackError.message);
+      }
+    }
     const source = intent==='kev' ? 'CISA KEV' : 'Google Search';
     const timedOut = error.name === 'TimeoutError';
     const messages = {
@@ -172,7 +185,7 @@ async function routeReply(text, input, inventory, selected, language, inferred =
   if (intent === 'inventory_count') return inventoryReply(inventory,language);
   if (intent === 'security_status' || /^(?:show )?(?:overall )?security status[?.! ]*$/i.test(command)) return securityReply(inventory,language);
   const detail = advisoryDetail(text,input.advisoryIds,inferred.advisoryTarget);
-  const source = detail ? 'google' : advisoryIntent(text) || ({search_choose:'choose',search_kev:'kev',search_google:'google'})[intent];
+  const source = detail ? (input.advisorySource==='kev' ? 'kev' : 'google') : advisoryIntent(text) || ({search_choose:'choose',search_kev:'kev',search_google:'google'})[intent];
   if (source) return advisoryReply(source,inventory,language,detail);
   return null;
 }

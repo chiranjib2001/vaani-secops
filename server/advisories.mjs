@@ -46,7 +46,7 @@ export function advisoryDetail(text, choices, inferred) {
 const plain = value => value.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const inventoryProducts = asset => [asset.os,...asset.software].filter(Boolean);
 
-export async function checkKev(inventory, language) {
+export async function checkKev(inventory, language, detail) {
   if (Date.now() >= cachedUntil) {
     const response = await fetch(feedUrl,{signal:AbortSignal.timeout(7000)});
     if (!response.ok) throw new Error(`CISA returned HTTP ${response.status}`);
@@ -55,7 +55,8 @@ export async function checkKev(inventory, language) {
     cachedFeed = result.vulnerabilities.sort((a,b)=>b.dateAdded.localeCompare(a.dateAdded));
     cachedUntil = Date.now() + 15 * 60_000;
   }
-  const recent = cachedFeed.slice(0,3);
+  const recent = detail ? cachedFeed.filter(entry=>entry.cveID===detail) : cachedFeed.slice(0,3);
+  if (!recent.length) throw new Error('The requested advisory is not in CISA KEV');
   const matches = inventory.flatMap(asset=>{
     const installed = inventoryProducts(asset).map(item=>` ${plain(item)} `);
     return recent.filter(entry=>{
@@ -70,10 +71,22 @@ export async function checkKev(inventory, language) {
     ml:`CISA KEV-യിലെ പുതിയ കൂട്ടിച്ചേർക്കലുകൾ: ${names}.${possible ? ` ഇൻവെന്ററിയിൽ സാധ്യതയുള്ള പൊരുത്തങ്ങൾ: ${possible}.` : ''} ഏതിനെക്കുറിച്ച് കൂടുതൽ അറിയണം?`,
     hi:`CISA KEV में हाल में जोड़े गए मामले: ${names}।${possible ? ` इन्वेंट्री में संभावित मेल: ${possible}।` : ''} किसके बारे में विस्तार से बताऊँ?`
   };
+  if (detail) {
+    const item = recent[0];
+    const name = `${item.vendorProject} ${item.product} (${item.cveID})`;
+    const details = {
+      en:`CISA added ${name} to its known exploited catalog on ${item.dateAdded}. ${possible ? `Possible inventory match: ${possible}. ` : ''}Check the vendor's affected versions and update guidance before patching.`,
+      ml:`${item.dateAdded}-ന് ${name} CISA-യുടെ ചൂഷണം സ്ഥിരീകരിച്ച പട്ടികയിൽ ചേർത്തു. ${possible ? `ഇൻവെന്ററിയിൽ സാധ്യതയുള്ള പൊരുത്തം: ${possible}. ` : ''}അപ്‌ഡേറ്റ് ചെയ്യുന്നതിന് മുമ്പ് ബാധിച്ച പതിപ്പുകളും നിർമാതാവിന്റെ നിർദേശങ്ങളും പരിശോധിക്കൂ.`,
+      hi:`CISA ने ${item.dateAdded} को ${name} को ज्ञात शोषित कमजोरियों की सूची में जोड़ा। ${possible ? `इन्वेंट्री में संभावित मेल: ${possible}। ` : ''}अपडेट से पहले प्रभावित संस्करण और विक्रेता के निर्देश देखें।`
+    };
+    return {answer:details[language] || details.en,language:Object.hasOwn(details,language)?language:'en',
+      sources:[{title:'CISA Known Exploited Vulnerabilities Catalog',url:catalogUrl}]};
+  }
   return {
     answer:summaries[language] || summaries.en,
     language:Object.hasOwn(summaries,language) ? language : 'en',
     advisoryIds:recent.map(item=>item.cveID),
+    advisorySource:'kev',
     sources:[{title:'CISA Known Exploited Vulnerabilities Catalog',url:catalogUrl}]
   };
 }
@@ -99,9 +112,11 @@ export async function checkGoogle(inventory, modelUrl, token, {language, detail}
   const sources = (grounding?.groundingChunks || []).map(item=>item.web)
     .filter(item=>item?.uri?.startsWith('https://'))
     .slice(0,8).map(item=>({title:item.title || 'Source',url:item.uri}));
-  if (!answer || !sources.length) throw new Error('Google Search returned no verifiable sources');
+  if (!answer || !sources.length) {
+    throw new Error(`Google Search returned no verifiable results (finish: ${candidate?.finishReason || 'missing'}, text: ${Boolean(answer)}, sources: ${sources.length})`);
+  }
   const reply = detail ? {
     answer:answer.replace(/\bAsset\s+(\d+)\b/gi,(label,index)=>inventory[Number(index)-1]?.id || label),language
   } : searchSummary(answer,inventory,language);
-  return {...reply,sources,searchSuggestions:grounding.searchEntryPoint?.renderedContent};
+  return {...reply,advisorySource:'google',sources,searchSuggestions:grounding.searchEntryPoint?.renderedContent};
 }

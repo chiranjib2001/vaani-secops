@@ -27,7 +27,7 @@ Use **New chat** to start a separate conversation. The **Previous conversations*
 
 Choose **Add asset** or say **“Add an asset.”** Vaani asks for a hostname, IP address, asset type, owner team, OS and version, and software names with versions where available. Review the preview and say **“save”** or click **Save asset**. The record is stored in this browser's database, survives refresh, and appears as **Unassessed**. Inventory entry accepts addresses from 192.0.2.0/24, 198.51.100.0/24, and 203.0.113.0/24.
 
-Ask **“Trending vulnerabilities”** and choose **CISA KEV** or **Google Search**. Vaani summarizes the products and CVE IDs, then asks which item to explain. Select a CVE, name it, or ask about the first, second, or third result. Source links support the summary and the follow-up. Confirm affected ranges and package builds in the linked vendor advisories.
+Ask **“Trending vulnerabilities”** and choose **CISA KEV** or **Google Search**. Vaani summarizes the products and CVE IDs, then asks which item to explain. Select a CVE, name it, or ask about the first, second, or third result. If Google Search returns no verifiable results, Vaani identifies CISA KEV as the source of the fallback summary. Confirm affected ranges and package builds in the linked vendor advisories.
 
 ## Deploy on Google Cloud
 
@@ -41,7 +41,7 @@ gcloud iam service-accounts create vaani-runtime --display-name="Vaani demo runt
 gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$RUNTIME" --role=roles/aiplatform.user
 gcloud run deploy vaani-secops --project="$PROJECT" --region=asia-south1 --source=. \
   --service-account="$RUNTIME" --no-invoker-iam-check \
-  --min-instances=0 --max-instances=1 --timeout=115 \
+  --min-instances=0 --max-instances=1 --timeout=120 \
   --set-env-vars="GOOGLE_CLOUD_PROJECT=$PROJECT"
 ```
 

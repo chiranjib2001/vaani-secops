@@ -24,7 +24,7 @@ function App() {
   const [sessions,setSessions] = useState([]);
   const [viewing,setViewing] = useState(null);
   const [language,setLanguage] = useState('');
-  const [advisory,setAdvisory] = useState({ids:[],summary:''});
+  const [advisory,setAdvisory] = useState({ids:[],summary:'',source:''});
   const [query, setQuery] = useState('');
   const [pending, propose] = useState(null);
   const [events, setEvents] = useState([]);
@@ -98,7 +98,7 @@ function App() {
       const result = await fetch('/api/ask', {
         method:'POST', headers:{'Content-Type':'application/json'},
         body:JSON.stringify({text, audio, assetId:asset.id, pendingId:pending?.id, added, draft, speak:spoken || Boolean(audio), followUp,
-          advisoryIds:advisory.ids,advisorySummary:advisory.summary,languageHint:(useSessionLanguage || draft || audio) ? language : ''})
+          advisoryIds:advisory.ids,advisorySummary:advisory.summary,advisorySource:advisory.source,languageHint:(useSessionLanguage || draft || audio) ? language : ''})
       });
       const reply = await result.json();
       if (!result.ok) throw new Error(reply.error);
@@ -118,7 +118,7 @@ function App() {
       propose(reply.propose && selected?.action ? selected : null);
       setFollowUp(reply.followUp || '');
       setLanguage(reply.language || '');
-      if (reply.advisoryIds?.length) setAdvisory({ids:reply.advisoryIds,summary:reply.answer});
+      if (reply.advisoryIds?.length) setAdvisory({ids:reply.advisoryIds,summary:reply.answer,source:reply.advisorySource});
       setHistory(old => [...old, {role:'operator', text:text || reply.transcript || 'Voice message'}, {role:'vaani', text:reply.answer, source:reply.source, audioContent:reply.audioContent, language:reply.language,sources:reply.sources,searchSuggestions:reply.searchSuggestions}]);
       setAdvisoryChoice(reply.advisoryChoice === true);
       if (spoken || audio) void speakReply(reply);
@@ -143,7 +143,7 @@ function App() {
     setFollowUp('');
     setLanguage('');
     setAdvisoryChoice(false);
-    setAdvisory({ids:[],summary:''});
+    setAdvisory({ids:[],summary:'',source:''});
     setQuery('');
     setStatus('');
   }
